@@ -1,5 +1,6 @@
 // Packaging coming up on the schedule, for projecting stock: each canning / kegging cell from
 // today on, with the beer it's for (worked out the same way the schedule colours it).
+import { supabase } from '../supabaseClient'
 import { listTanks } from './api'
 import { addDays, todayIso, listScheduleEntries, listCellarTemplates, listBookings, listBeerColours } from './schedule'
 import { assignBeers, packBeer, setBeerColours } from './beerColours'
@@ -116,4 +117,23 @@ export function coverThroughGaps(stock, weekly, incoming = [], { today = todayIs
   }
   if (!any) return null
   return { weeks: lastOut == null ? maxWeeks : lastOut / 7, gaps }
+}
+
+// Beer packed on a pack-off session but not yet entered in Unleashed (not marked done on the
+// Unleashed page): it's in the coolroom but not in Unleashed stock yet, so count it as arriving today.
+export async function loadUnentered({ days = 45 } = {}) {
+  const today = todayIso()
+  const { data, error } = await supabase.from('packaging_sessions')
+    .select('package_date, cubes, kegs_20, kegs_30, kegs_50, batches(beer_style)')
+    .is('unl_done_at', null).gte('package_date', addDays(today, -days)).lt('package_date', today) // today's pack-off is still on the schedule
+  if (error) throw error
+  const out = []
+  for (const s of data ?? []) {
+    const beer = s.batches?.beer_style
+    if (!beer) continue
+    const base = { beer, date: today, packedOn: s.package_date, unentered: true }
+    if (Number(s.cubes) > 0) out.push({ ...base, format: 'cube', size: null, qty: Number(s.cubes) })
+    for (const size of [20, 30, 50]) if (Number(s[`kegs_${size}`]) > 0) out.push({ ...base, format: 'keg', size, qty: Number(s[`kegs_${size}`]) })
+  }
+  return out
 }
