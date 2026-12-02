@@ -34,7 +34,9 @@ Ryan (head brewer / production) runs this app and is the person you'll be workin
 
 1. `git fetch origin main && git checkout -B claude/loving-gauss-xl4gc8 origin/main` (or your branch).
 2. Edit, then `cd brewsheets-app-scaffold && npx vite build` (`npm install` first in a fresh container).
-3. Commit, push, open a PR, squash-merge it, reset the branch to main. Ryan wants changes merged and
+3. Commit, push, open a PR, squash-merge it, reset the branch to main. GitHub MCP tools are retired:
+   use `gh api` REST (`gh api repos/rallenmargsbeer/brewsheets-app/pulls -f title=... -f head=... -f base=main`,
+   then `gh api -X PUT .../pulls/N/merge -f merge_method=squash`; deploy status via `.../commits/SHA/status`). Ryan wants changes merged and
    live, not left as open PRs, unless he says otherwise.
 4. Database changes: add a migration file to the repo AND apply it (Supabase MCP `apply_migration`).
 5. Edge function changes: keep the repo copy and the deployed copy identical.
