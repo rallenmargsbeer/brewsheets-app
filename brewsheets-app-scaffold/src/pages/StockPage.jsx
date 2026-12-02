@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { listStock, refreshStock, mapStockProduct, guessFormat, kegSize, mirrorsLm, productFinder, SOURCE_LABEL } from '../lib/stock'
-import { loadIncoming, beerMatch, weeksOfCover, coverThroughGaps } from '../lib/incoming'
+import { loadIncoming, loadUnentered, beerMatch, weeksOfCover, coverThroughGaps } from '../lib/incoming'
 import { useBrewPlan, BrewPlanTable, CapacityTable, planNote } from '../components/BrewPlan'
 import { DEFAULT_COVER_WEEKS } from '../lib/forecast'
 import BeerDot from '../components/BeerDot.jsx'
@@ -72,7 +72,10 @@ export default function StockPage() {
   const [incoming, setIncoming] = useState([])
   const load = () => listStock().then(setData).catch((e) => setError(e.message))
   // Packaging already on the schedule counts towards cover from its day.
-  useEffect(() => { loadIncoming().then(setIncoming).catch(() => setIncoming([])) }, [])
+  // Scheduled packaging, plus anything packed but not entered in Unleashed yet (counted from today).
+  useEffect(() => {
+    Promise.all([loadUnentered().catch(() => []), loadIncoming().catch(() => [])]).then(([a, b]) => setIncoming([...a, ...b]))
+  }, [])
   useEffect(() => { load() }, [])
   // Forecast demand and the brew plan (next 3 months) for the meeting.
   const { plan, capacity, fc } = useBrewPlan(3, data)
@@ -285,8 +288,10 @@ export default function StockPage() {
                             </td>
                             <td className={r.useForecast ? '' : 'stock-muted'}>{r.fcWeekly ? r.fcWeekly.toFixed(r.fcWeekly < 10 ? 1 : 0) : ''}</td>
                             <td className="stock-coming np">
-                              {r.coming.slice(0, 2).map((i) => (
-                                <div key={i.date}>+{i.qty.toLocaleString()} <span>{new Date(`${i.date}T00:00:00`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}</span></div>
+                              {r.coming.slice(0, 2).map((i, n) => (
+                                <div key={n}>+{i.qty.toLocaleString()} <span>{i.unentered
+                                  ? `packed ${new Date(`${i.packedOn}T00:00:00`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}, not in Unleashed yet`
+                                  : new Date(`${i.date}T00:00:00`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}</span></div>
                               ))}
                               {r.coming.length > 2 && <div className="stock-muted">+{r.coming.length - 2} more</div>}
                             </td>
