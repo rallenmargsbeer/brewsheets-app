@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { listStock, refreshStock, mapStockProduct, guessFormat, kegSize, mirrorsLm, productFinder, SOURCE_LABEL } from '../lib/stock'
-import { loadIncoming, beerMatch, weeksOfCover } from '../lib/incoming'
+import { loadIncoming, beerMatch, weeksOfCover, coverThroughGaps } from '../lib/incoming'
 import { useBrewPlan, BrewPlanTable, CapacityTable, planNote } from '../components/BrewPlan'
 import { DEFAULT_COVER_WEEKS } from '../lib/forecast'
 import BeerDot from '../components/BeerDot.jsx'
@@ -182,7 +182,8 @@ export default function StockPage() {
         lmEstimated: r.lmDep == null && r.toLm > 0,
         useForecast,
         // Weeks of cover counting what's scheduled but not packed yet (in tank, booked), and on hand only.
-        cover: useForecast ? weeksOfCover(r.total, perDay, coming) : weeksOfCover(r.total, weekly, coming),
+        // Through any gap before a pack-off arrives (gaps flagged), to the final run-out.
+        ...(() => { const c = coverThroughGaps(r.total, useForecast ? perDay : weekly, coming); return { cover: c?.weeks ?? null, gaps: c?.gaps ?? [] } })(),
         coverNow: useForecast ? weeksOfCover(r.total, perDay, []) : weeksOfCover(r.total, weekly, []),
       }
     }).filter((r) => r.total || r.weekly || r.coming.length)
@@ -294,6 +295,10 @@ export default function StockPage() {
                             </td>
                             <td className="stock-cover np">
                               {!r.core ? null : r.cover == null ? <span className="stock-muted">no sales</span> : <CoverBar weeks={r.cover} target={target} />}
+                              {r.core && r.gaps?.length > 0 && (() => {
+                                const g = r.gaps[0], f = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })
+                                return <div className="stock-gap">Out {f(g.from)} to {f(g.to)}{r.gaps.length > 1 ? ` (+${r.gaps.length - 1} more)` : ''}</div>
+                              })()}
                             </td>
                           </tr>,
                         ]
