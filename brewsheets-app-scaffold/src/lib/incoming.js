@@ -86,3 +86,34 @@ export function weeksOfCover(stock, weekly, incoming = [], { today = todayIso(),
   }
   return any ? maxWeeks : null
 }
+
+// Weeks of cover counting scheduled packaging, carrying on through any gap where stock runs out
+// before the next pack-off (sales in a gap are lost, not backordered). Returns the weeks until the
+// final run-out, and the gaps (first day out, day it's back) so they can be flagged.
+export function coverThroughGaps(stock, weekly, incoming = [], { today = todayIso(), maxWeeks = 26 } = {}) {
+  const perDayOn = typeof weekly === 'function' ? weekly : () => weekly / 7
+  if (typeof weekly !== 'function' && !(weekly > 0.05)) return null
+  let s = Math.max(0, stock)
+  const add = new Map()
+  for (const i of incoming) add.set(i.date, (add.get(i.date) ?? 0) + i.qty)
+  const gaps = []
+  let any = false, lastOut = null, open = null
+  for (let d = 0; d < maxWeeks * 7; d++) {
+    const date = addDays(today, d)
+    const perDay = perDayOn(date)
+    s += add.get(date) ?? 0
+    if (open && s > 0) { open.to = date; gaps.push(open); open = null; lastOut = null }
+    if (perDay > 0) {
+      any = true
+      if (s < perDay) {
+        if (lastOut == null) lastOut = d + s / perDay
+        if (!open) open = { from: date, to: null }
+        s = 0
+        continue
+      }
+    }
+    s -= perDay
+  }
+  if (!any) return null
+  return { weeks: lastOut == null ? maxWeeks : lastOut / 7, gaps }
+}
