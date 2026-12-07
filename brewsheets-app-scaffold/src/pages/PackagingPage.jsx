@@ -5,6 +5,7 @@ import { tankLabel, statusLabel, IN_TANK_STATUSES } from '../lib/tanks'
 import { sumSessions } from '../lib/packaging'
 import BeerDot from '../components/BeerDot.jsx'
 import { loadSignOffs, signOffWarning } from '../lib/signoff'
+import { supabase } from '../supabaseClient'
 
 // Conditioning first, then anything else still sitting in a BBT.
 const ORDER = { conditioning: 0, chilling: 1, fermenting: 2, brewing: 3, planned: 4 }
@@ -18,6 +19,15 @@ export default function PackagingPage() {
   const [signOffs, setSignOffs] = useState(new Map())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [recent, setRecent] = useState([])
+
+  // Batches packaged in the last 30 days, so a finished session can still be opened and fixed.
+  useEffect(() => {
+    const since = new Date(Date.now() - 30 * 864e5).toLocaleDateString('en-CA')
+    supabase.from('batches').select('id, batch_number, beer_style, package_date')
+      .eq('status', 'packaged').gte('package_date', since).order('package_date', { ascending: false })
+      .then(({ data }) => setRecent(data ?? []))
+  }, [])
 
   useEffect(() => {
     listBatchesInTanks(IN_TANK_STATUSES)
@@ -68,6 +78,19 @@ export default function PackagingPage() {
               </Link>
             )
           })}
+        </div>
+      )}
+      {recent.length > 0 && (
+        <div style={{ marginTop: '1.5rem' }}>
+          <h2 style={{ fontSize: '1.1rem' }}>Recently packaged</h2>
+          <p style={{ color: 'var(--ink2)', marginTop: '-0.5rem', fontSize: '0.9rem' }}>Last 30 days. Open one to fix a mistake in a pack-off session.</p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            {recent.map((b) => (
+              <Link key={b.id} to={`/packaging/${b.id}`} className="pill" style={{ textDecoration: 'none', color: 'inherit', border: '1px solid var(--line)', padding: '0.35rem 0.6rem' }}>
+                <BeerDot name={b.beer_style} />{b.beer_style} #{b.batch_number} · {b.package_date ? new Date(b.package_date + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : ''}
+              </Link>
+            ))}
+          </div>
         </div>
       )}
       <div style={{ marginTop: '2rem' }}><Suspense fallback={<p>Loading…</p>}><SignOff mode="signoff" /></Suspense></div>
