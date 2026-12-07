@@ -17,7 +17,6 @@ import { loadSignOffs, signOffWarning } from '../lib/signoff'
 import AbvFlag from '../components/AbvFlag.jsx'
 import { abvCheck, dawLitres, dawAim, bbtLitres } from '../lib/batchFigures'
 import { useAutoSave, SaveStatus } from '../lib/useAutoSave.jsx'
-import { useAuth } from '../auth.jsx'
 import { loadIncoming, sameBeer } from '../lib/incoming'
 import { addDays, todayIso } from '../lib/schedule'
 
@@ -118,9 +117,8 @@ function DoChecks({ session, onChanged }) {
 
 function SessionCard({ number, session, batch, onChanged, startOpen }) {
   const [s, setS] = useState(session)
-  // A session marked Done is locked: only an admin can open it again.
-  const { isAdmin } = useAuth()
-  const locked = !!session.closed_at && !isAdmin
+  // A session marked Done stays shut unless someone reopens it to fix a mistake.
+  const locked = !!session.closed_at
   // Only today's latest session starts open; the rest fold up so nothing is typed into the wrong one.
   const [open, setOpen] = useState(startOpen)
   useEffect(() => setOpen(startOpen), [startOpen])
@@ -165,9 +163,11 @@ function SessionCard({ number, session, batch, onChanged, startOpen }) {
         <h3>Session {number}{s.package_date ? ` · ${s.package_date}` : ''}</h3>
         <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <span className="pk-litres">{Math.round(t.litres).toLocaleString()} L</span>
-          {locked && !open
-            ? <span className="pk-locked" title="Marked done. An admin can open it again.">🔒 Done</span>
-            : <button className="secondary pk-toggle" onClick={() => { setOpen(!open); if (open) saveNow('closed_at', new Date().toISOString()) }}>{open ? 'Close' : 'Open'}</button>}
+          {locked && !open && <span className="pk-locked" title="Marked done">🔒 Done</span>}
+          <button className="secondary pk-toggle" onClick={() => {
+            if (!open && locked && !window.confirm(`Session ${number} is marked done. Reopen it to fix a mistake?`)) return
+            setOpen(!open); if (open) saveNow('closed_at', new Date().toISOString())
+          }}>{open ? 'Close' : locked ? 'Reopen' : 'Open'}</button>
         </span>
       </div>
 
