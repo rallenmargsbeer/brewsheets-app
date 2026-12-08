@@ -76,8 +76,8 @@ Results land in `unl_dataset` (key → JSON):
 - Turns over 25 HL are high gravity (kettle fill, diluted at KO, mash 2°C hotter).
 - **Split a beer** (Cellar → tank → "Split off a new beer"): the new beer is its own batch with the
   next batch number, linked by `parent_batch_id` / `split_l` / `split_date`. It copies the parent's OG,
-  readings and cellar steps; outstanding additions are shared by volume. In Unleashed the parent is
-  assembled for its full volume and the split beer from litres of the parent's FB plus its additions.
+  readings and cellar steps; outstanding additions are shared by volume. Ingredients used shares the
+  brewhouse ingredients (and cellar additions before the split day) by volume (`split_l` / `split_from_l`): each FB assembly gets its own malt.
 - **Barrels:** status `barrelled` (no tank); in from an FV or a BBT, back out to a BBT.
 - Today / cellar rules live in `src/lib/cellarSteps.js` (stable = a reading the same as or higher than
   the day before; Biofine the day after chill).
