@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getParent } from '../lib/splitBeer'
+import { loadSplitInfo } from '../lib/splitBeer'
 
 const SECTION_ORDER = ['grist', 'water', 'kettle', 'whirlpool', 'fermenter']
 
@@ -30,42 +30,49 @@ const showQty = (grams, sections, unit) => {
   return kg ? `${fmt(grams / 1000)} kg` : `${fmt(grams, 1)} g`
 }
 
+const pct = (f) => `${(f * 100).toFixed(1)}%`
 const fmt = (n, dp = 3) => (n == null ? '—' : Number(n.toFixed(dp)).toLocaleString(undefined, { maximumFractionDigits: dp }))
 
 // Everything that actually went into the beer, summed across all turns, so the
 // Unleashed assembly can be built from real usage (substitutions and shortages included).
 export default function IngredientsUsed({ batch, ingredients }) {
   const [copied, setCopied] = useState(false)
-  // A beer split off another batch: in Unleashed it's assembled from litres of the parent's FB.
-  const [parent, setParent] = useState(null)
-  useEffect(() => { if (batch.parent_batch_id) getParent(batch.parent_batch_id).then(setParent).catch(() => {}) }, [batch.parent_batch_id])
-  const fromParent = batch.parent_batch_id && Number(batch.split_l) > 0
-    ? { name: `Beer from #${parent?.batch_number ?? '…'} ${parent?.beer_style ?? ''}`.trim(), litres: Number(batch.split_l) }
-    : null
+  // Beers split off this one (or this beer, split off another): the brew is shared by volume.
+  // A split beer takes its share of the parent's brewhouse ingredients and of cellar additions
+  // made before the split day; the parent keeps the rest. Additions from the split day on
+  // belong to whichever beer they went into.
+  const [split, setSplit] = useState(null)
+  useEffect(() => {
+    setSplit(null)
+    loadSplitInfo(batch).then(setSplit).catch(() => {})
+  }, [batch.id, batch.parent_batch_id])
   const byName = new Map(ingredients.map((i) => [i.name, i]))
 
   const totals = new Map()
-  for (const run of batch.brew_runs ?? []) {
-    for (const it of run.brew_run_ingredients ?? []) {
-      // One line per ingredient, even if it went in at more than one stage (e.g. kettle and dry hop).
-      const row = totals.get(it.item_name) ?? { name: it.item_name, sections: [], planned: 0, actual: 0 }
-      if (!row.sections.includes(it.section)) row.sections.push(it.section)
-      row.planned += Number(it.planned_qty) || 0
-      // The sheet starts each actual at the planned amount, so a blank actual means it was
-      // cleared (none went in), not "as planned".
-      row.actual += Number(it.actual_qty) || 0
-      totals.set(it.item_name, row)
-    }
+  const add = (name, section, planned, actual, f) => {
+    if (!(f > 0)) return
+    const row = totals.get(name) ?? { name, sections: [], planned: 0, actual: 0 }
+    if (!row.sections.includes(section)) row.sections.push(section)
+    row.planned += (Number(planned) || 0) * f
+    // The sheet starts each actual at the planned amount, so a blank actual means it was
+    // cleared (none went in), not "as planned".
+    row.actual += (Number(actual) || 0) * f
+    totals.set(name, row)
   }
+  // Share kept by the parent of something that went in on date d (brewhouse: before every split).
+  const kept = (d) => split?.role === 'parent' ? 1 - split.splits.filter((k) => !d || String(k.split_date) > String(d)).reduce((a, k) => a + k.share, 0) : 1
+  const brewOf = (b, f) => {
+    // One line per ingredient, even if it went in at more than one stage (e.g. kettle and dry hop).
+    for (const run of b.brew_runs ?? []) for (const it of run.brew_run_ingredients ?? []) add(it.item_name, it.section, it.planned_qty, it.actual_qty, f)
+  }
+  if (split?.role === 'child') {
+    const { parent, me } = split
+    brewOf(parent, me.share)
+    for (const a of parent.tank_additions ?? []) if (a.added_on && String(a.added_on) < String(me.split_date)) add(a.item_name, 'fermenter', a.planned_qty, a.actual_qty, me.share)
+  }
+  brewOf(batch, kept(null))
   // Dry hops and other additions made in the cellar (only once actually added).
-  for (const a of batch.tank_additions ?? []) {
-    if (!a.added_on) continue
-    const row = totals.get(a.item_name) ?? { name: a.item_name, sections: [], planned: 0, actual: 0 }
-    if (!row.sections.includes('fermenter')) row.sections.push('fermenter')
-    row.planned += Number(a.planned_qty) || 0
-    row.actual += Number(a.actual_qty) || 0
-    totals.set(a.item_name, row)
-  }
+  for (const a of batch.tank_additions ?? []) if (a.added_on) add(a.item_name, 'fermenter', a.planned_qty, a.actual_qty, split?.role === 'parent' ? kept(a.added_on) : 1)
   const rows = [...totals.values()]
     .map((r) => {
       const ing = byName.get(r.name)
@@ -76,7 +83,7 @@ export default function IngredientsUsed({ batch, ingredients }) {
   async function copy() {
     // Plain numbers (no thousands separators) so they paste cleanly. A line whose unit can't be
     // worked out gets no quantity rather than a gram figure that could be read as Kg or EA.
-    const lines = (fromParent ? [['', `${fromParent.name} (use its FB product)`, String(fromParent.litres), 'L'].join('\t')] : []).concat(rows.map((r) => [r.code ?? '', r.name, r.unleashed ? String(+r.unleashed.qty.toFixed(3)) : '', r.unleashed?.unit ?? `CHECK UNIT (${fmt(r.actual, 1)} g on the brew sheet)`].join('\t')))
+    const lines = (rows.map((r) => [r.code ?? '', r.name, r.unleashed ? String(+r.unleashed.qty.toFixed(3)) : '', r.unleashed?.unit ?? `CHECK UNIT (${fmt(r.actual, 1)} g on the brew sheet)`].join('\t')))
     try {
       await navigator.clipboard.writeText(['Code\tIngredient\tQty\tUnit', ...lines].join('\n'))
       setCopied(true)
@@ -90,16 +97,24 @@ export default function IngredientsUsed({ batch, ingredients }) {
     <div style={{ marginBottom: '2rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <h2 style={{ margin: 0 }}>Ingredients used</h2>
-        {(rows.length > 0 || fromParent) && (
+        {rows.length > 0 && (
           <button className="secondary" onClick={copy}>{copied ? '✓ Copied' : 'Copy for Unleashed'}</button>
         )}
       </div>
       <p style={{ color: 'var(--ink2)', marginTop: '0.25rem' }}>
         Actual amounts from every turn on the brew sheet, totalled per ingredient. Use these to build the assembly in Unleashed.
       </p>
-      {fromParent && (
+      {split?.role === 'child' && (
         <p>
-          <strong>{fromParent.name}: {fromParent.litres.toLocaleString()} L.</strong> This beer was split off #{parent?.batch_number ?? '…'}: in Unleashed, assemble #{parent?.batch_number ?? '…'} for its full volume, then build this beer from {fromParent.litres.toLocaleString()} L of its FB product plus the additions below.
+          <strong>Split off #{split.parent.batch_number} {split.parent.beer_style}:</strong> {Number(split.me.split_l).toLocaleString()} L of {Math.round(split.me.tankL).toLocaleString()} L on {split.me.split_date}.
+          Includes {pct(split.me.share)} of #{split.parent.batch_number}'s brew ingredients and of its cellar additions made before that day, plus this beer's own additions.
+        </p>
+      )}
+      {split?.role === 'parent' && (
+        <p>
+          <strong>Shared with split beers:</strong>{' '}
+          {split.splits.map((k) => `#${k.batch_number} ${k.beer_style} took ${pct(k.share)} (${Number(k.split_l).toLocaleString()} L on ${k.split_date})`).join('; ')}.
+          The amounts below are this beer's share only.
         </p>
       )}
       {rows.length === 0 ? (
