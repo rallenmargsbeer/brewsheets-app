@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { listStock, refreshStock, mapStockProduct, guessFormat, kegSize, mirrorsLm, productFinder, SOURCE_LABEL } from '../lib/stock'
 import { loadIncoming, loadUnentered, beerMatch, weeksOfCover, coverThroughGaps } from '../lib/incoming'
 import { useBrewPlan, BrewPlanTable, CapacityTable, planNote } from '../components/BrewPlan'
 import { DEFAULT_COVER_WEEKS } from '../lib/forecast'
 import BeerDot from '../components/BeerDot.jsx'
+
+// The stock-over-time graph (and its chart library) only loads when a beer is clicked.
+const StockHistory = lazy(() => import('../components/StockHistory.jsx'))
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString('en-AU', { timeZone: 'Australia/Perth', dateStyle: 'medium', timeStyle: 'short' }) : 'never')
 const num = (n) => (n ? Math.round(n).toLocaleString() : '')
@@ -66,6 +69,7 @@ export default function StockPage() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)
   const [showUnmapped, setShowUnmapped] = useState(false)
+  const [graph, setGraph] = useState(null)
   const [windowWeeks, setWindowWeeks] = useSetting('window', 8)
   const [coverFrom, setCoverFrom] = useSetting('coverFrom', 'forecast')
 
@@ -280,7 +284,7 @@ export default function StockPage() {
                             <tr key="other" className="stock-divider"><td colSpan={locs.length + 7}>Seasonal &amp; other</td></tr>
                           ),
                           <tr key={r.key} className={r.core ? '' : 'stock-other'}>
-                            <td className="stock-beer"><BeerDot name={r.beer} />{r.beer}{f.sizes && <span className={`stock-size s${r.size}`}>{r.size} L</span>}</td>
+                            <td className="stock-beer"><button type="button" className="stock-graph-link" title="Show stock over time" onClick={() => setGraph(r)}><BeerDot name={r.beer} />{r.beer}</button>{f.sizes && <span className={`stock-size s${r.size}`}>{r.size} L</span>}</td>
                             {locs.map((l) => <td key={l} className={(r.at[l] < 0 ? 'stock-neg ' : '') + (l === 'transit' ? 'stock-transit' : '') + (PRINT_HIDE_LOC.test(locationLabel(l) ?? '') ? ' np' : '')}>{num(r.at[l])}</td>)}
                             <td className={'stock-total' + (r.total < 0 ? ' stock-neg' : '')}>{num(r.total) || '0'}</td>
                             <td className="np" title={r.lmEstimated ? 'LM Wholesale part estimated from our sales to them' : undefined}>
@@ -332,13 +336,15 @@ export default function StockPage() {
             Forecast / wk = this month's forecast (Forecast page) as a weekly rate. {planNote(target)}
           </p>
           <p className="stock-muted stock-noprint" style={{ fontSize: '0.8rem' }}>
-            Weeks of cover is shown for the core range. Sold / wk = Unleashed sales to everyone except LM Wholesale, plus what leaves LM Wholesale.
+            Click a beer to see its stock over time. Weeks of cover is shown for the core range. Sold / wk = Unleashed sales to everyone except LM Wholesale, plus what leaves LM Wholesale.
             Weeks of cover counts packaging on the schedule from its day (canning counts are cubes, kegging counts are kegs).
             {view.historyDays < 14
               ? ` * LM Wholesale's part is estimated from what we sell them until there are 2 weeks of daily stock snapshots (${view.historyDays} day${view.historyDays === 1 ? '' : 's'} so far).`
               : ''}
             {' '}In transit = Unleashed warehouse transfers not yet completed (already taken out of the sending warehouse's available stock). Unleashed's Liquid Mix 3PL warehouse is left out so it isn't counted twice.
           </p>
+
+          {graph && <Suspense fallback={null}><StockHistory row={graph} products={data.products} sales={data.sales} onClose={() => setGraph(null)} /></Suspense>}
 
           {view.unmapped.length > 0 && (
             <div className="stock-noprint" style={{ marginTop: '1rem' }}>

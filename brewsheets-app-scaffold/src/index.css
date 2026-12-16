@@ -899,3 +899,8 @@ button.dt-cup.on { border-color: var(--accent); background: var(--accent-soft); 
 }
 .pk-par { margin: 0.25rem 0 0.5rem; padding: 0.4rem 0.6rem; background: var(--pale, #f4f1ea); border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
 .stock-gap { color: #b00020; font-size: 0.75rem; font-weight: 600; margin-top: 2px; white-space: nowrap; }
+
+/* Beer name on the Stock page opens its stock-over-time graph. */
+.stock-graph-link { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; }
+.stock-graph-link:hover { color: var(--accent, #d9561f); }
+@media print { .stock-graph-link { text-decoration: none; } .stock-modal { display: none !important; } }
