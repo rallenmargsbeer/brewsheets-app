@@ -13,6 +13,7 @@ const fmt = (isoDate) => new Date(`${isoDate}T00:00:00`).toLocaleDateString('en-
 
 export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templates, initial, onClose, onBooked }) {
   const realRecipes = recipes.filter((r) => !r.name.startsWith('Historical import'))
+  // Hidden recipes (Recipes page) aren't offered in the list, unless one is already picked.
   const [recipeId, setRecipeId] = useState('')
   const [templateId, setTemplateId] = useState('')
   const [beerName, setBeerName] = useState(initial?.mix && !initial?.beer ? 'Megsy' : '')
@@ -54,7 +55,7 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
     if (!initial?.beer) return
     const key = looseKey(initial.beer)
     const t = templates.find((x) => looseKey(x.name) === key)
-    const r = realRecipes.find((x) => (t && x.cellar_template_id === t.id) || looseKey(x.name) === key)
+    const r = [...realRecipes].sort((a, b) => (a.is_active === false) - (b.is_active === false)).find((x) => (t && x.cellar_template_id === t.id) || looseKey(x.name) === key)
     if (r) pickRecipe(r.id)
     else if (t) { setTemplateId(t.id); setBeerName(t.name) }
     else setBeerName(initial.beer)
@@ -249,7 +250,7 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
           <label>Recipe (optional)
             <select value={recipeId} onChange={(e) => pickRecipe(e.target.value)}>
               <option value="">No recipe yet</option>
-              {realRecipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              {realRecipes.filter((r) => r.is_active !== false || r.id === recipeId).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </label>
           <label>Cellar template
