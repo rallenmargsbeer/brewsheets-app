@@ -5,6 +5,8 @@ import { useAuth } from '../auth.jsx'
 import BrewListPanel from '../components/BrewListPanel.jsx'
 import { tankLabel, statusLabel } from '../lib/tanks'
 import { findPackBatch } from '../lib/packBatch'
+import { loadPackDemand, suggestPack } from '../lib/packSuggest'
+import { CUBES_PER_PALLET } from '../lib/packaging'
 import {
   todayIso,
   addDays,
@@ -98,6 +100,10 @@ function CellEditor({ cell, column, entries, beer, beerChoices = [], brightTanks
   const [moveTo, setMoveTo] = useState('')
   const [packDay, setPackDay] = useState('')
   const [newPack, setNewPack] = useState({ pallets: '', kegs_50: '', kegs_30: '', kegs_20: '' })
+  // Forecast and stock for a suggested split, loaded only for a booking with packaging missing.
+  const [demand, setDemand] = useState(null)
+  const needsPack = booking && ['canning', 'kegging'].some((k) => !(booking.rows ?? []).some((e) => e.lane?.startsWith(k) && (e.text ?? '').trim()))
+  useEffect(() => { if (needsPack && !demand) loadPackDemand().then(setDemand).catch(() => {}) }, [needsPack])
   const [error, setError] = useState(null)
   const bookingId = entries.find((e) => e.booking_id)?.booking_id
 
@@ -278,6 +284,8 @@ function CellEditor({ cell, column, entries, beer, beerChoices = [], brightTanks
               const packRows = (booking.rows ?? []).filter((e) => PACK_LANES.includes(e.lane) && (e.text ?? '').trim())
               const kinds = ['canning', 'kegging'].filter((k) => !packRows.some((e) => e.lane.startsWith(k)))
               const t = packTexts(newPack)
+              const batchL = (Number(booking.turn_volume_l) || 0) * (Number(booking.turn_quantity) || 0)
+              const sug = kinds.length && batchL ? suggestPack({ demand, beerName: booking.beer_name, recipeName: booking.recipes?.name, batchL, packDate: packDay }) : null
               return (
                 <div style={{ marginTop: '0.6rem', borderTop: '1px solid var(--line)', paddingTop: '0.5rem' }}>
                   <strong style={{ fontSize: '0.9rem' }}>Packaging</strong>
@@ -294,6 +302,14 @@ function CellEditor({ cell, column, entries, beer, beerChoices = [], brightTanks
                         <label style={{ fontSize: '0.8rem' }}>Day<input type="date" value={packDay} onChange={(e) => setPackDay(e.target.value)} style={{ display: 'block' }} /></label>
                         <button disabled={!packDay || !(t.canning || t.kegging)} onClick={() => run(() => addBookingPackaging(booking, newPack, packDay))}>Add packaging</button>
                       </div>
+                      {sug ? (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', fontSize: '0.8rem', marginTop: 4 }}>
+                          <span><strong>Suggested:</strong> {sug.pallets} pallet{sug.pallets === 1 ? '' : 's'} ({sug.pallets * CUBES_PER_PALLET} cubes) and {sug.kegs} × 50 L kegs, of about {Math.round(sug.packagedL).toLocaleString()} L packaged</span>
+                          <button type="button" className="secondary" onClick={() => setNewPack({ ...newPack, ...(kinds.includes('canning') ? { pallets: String(sug.pallets) } : {}), ...(kinds.includes('kegging') ? { kegs_50: String(sug.kegs) } : {}) })}>Use suggestion</button>
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '0.75rem', color: 'var(--ink2)', marginTop: 4 }}>{!batchL ? 'No batch size on this booking, so no suggestion.' : !demand ? 'Loading the suggestion…' : 'No forecast for this beer, so no suggestion.'}</div>
+                      )}
                       <div style={{ fontSize: '0.75rem', color: 'var(--ink2)', marginTop: 2 }}>Goes in the free Canning / Kegging column that day (or the next day one's free).</div>
                     </>
                   )}
