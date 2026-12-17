@@ -610,3 +610,32 @@ export async function bookingBrewDates(bookingIds) {
   for (const e of data) if (/^brew$/i.test((e.text ?? '').trim())) out.set(e.booking_id, [...(out.get(e.booking_id) ?? []), e.entry_date])
   return out
 }
+
+// A booked brew with no packaging planned yet: put its Canning / Kegging cells on the schedule
+// (in whichever column is free that day, else the next day one is) and save the plan on the
+// booking. Kinds that already have a cell for this booking are left alone.
+export async function addBookingPackaging(booking, pack, date) {
+  if (!date) throw new Error('Pick the packaging day.')
+  const mine = await listBookingEntries(booking.id)
+  const has = (kind) => mine.some((e) => e.lane?.startsWith(kind) && (e.text ?? '').trim())
+  const texts = packTexts(pack)
+  const todo = Object.entries(texts).filter(([kind, t]) => t && !has(kind))
+  if (!todo.length) throw new Error('Enter can pallets or kegs.')
+  const around = await listScheduleEntries(date, addDays(date, 45))
+  const rows = []
+  for (const [kind, text] of todo) {
+    const lane = freePackLane(kind, date, 'AM', around)
+    const at = lane ? { date, lane } : freePackSlots(kind, date, 'AM', around, 1)[0]
+    if (!at) throw new Error(`No free ${kind} column in the 6 weeks from ${date}.`)
+    const row = { entry_date: at.date, slot: 'AM', lane: at.lane, text, beer_name: booking.beer_name, booking_id: booking.id }
+    rows.push(row)
+    around.push(row)
+  }
+  await insertEntries(rows)
+  const fields = {}
+  if (texts.canning && !has('canning')) fields.pack_cubes = (Number(pack.pallets) || 0) * CUBES_PER_PALLET
+  if (texts.kegging && !has('kegging')) for (const l of [50, 30, 20]) fields[`pack_kegs_${l}`] = Number(pack[`kegs_${l}`]) || null
+  const { error } = await supabase.from('brew_bookings').update(fields).eq('id', booking.id)
+  if (error) throw error
+  return rows
+}

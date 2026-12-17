@@ -46,6 +46,8 @@ import {
   getBookingDates,
   saveBeerColour,
   deleteBeerColour,
+  addBookingPackaging,
+  packTexts,
 } from '../lib/schedule'
 import BookBrewDialog from '../components/BookBrewDialog.jsx'
 import { SchedulePlanPanel } from '../components/BrewPlan.jsx'
@@ -94,6 +96,8 @@ function CellEditor({ cell, column, entries, beer, beerChoices = [], brightTanks
   const colourFields = ownColours ? { cell_bg: cellBg, cell_fg: cellFg } : { cell_bg: null, cell_fg: null }
   const [booking, setBooking] = useState(null)
   const [moveTo, setMoveTo] = useState('')
+  const [packDay, setPackDay] = useState('')
+  const [newPack, setNewPack] = useState({ pallets: '', kegs_50: '', kegs_30: '', kegs_20: '' })
   const [error, setError] = useState(null)
   const bookingId = entries.find((e) => e.booking_id)?.booking_id
 
@@ -115,8 +119,14 @@ function CellEditor({ cell, column, entries, beer, beerChoices = [], brightTanks
   useEffect(() => {
     if (bookingId) getBooking(bookingId).then(async (b) => {
       // Show (and move from) the brew day its cells are actually on.
-      const day = bookingBrewDay(b, await listBookingEntries(b.id).catch(() => []))
-      setBooking({ ...b, brew_date: day })
+      const rows = await listBookingEntries(b.id).catch(() => [])
+      const day = bookingBrewDay(b, rows)
+      setBooking({ ...b, brew_date: day, rows })
+      // Packaging day: the booking's Can & Keg job, else the day after its Filter.
+      const tankRows = rows.filter((e) => e.lane === 'tank').sort((x, y) => x.entry_date.localeCompare(y.entry_date))
+      const job = tankRows.find((e) => /can|keg|packag/i.test(e.text ?? ''))
+      const filter = tankRows.find((e) => /^filter\b/i.test((e.text ?? '').trim()))
+      setPackDay(job?.entry_date ?? (filter ? addWorkdays(filter.entry_date, 1) : ''))
       setMoveTo(day)
     }).catch(() => {})
   }, [bookingId])
@@ -264,6 +274,32 @@ function CellEditor({ cell, column, entries, beer, beerChoices = [], brightTanks
                 Cancel booking
               </button>
             </div>
+            {(() => {
+              const packRows = (booking.rows ?? []).filter((e) => PACK_LANES.includes(e.lane) && (e.text ?? '').trim())
+              const kinds = ['canning', 'kegging'].filter((k) => !packRows.some((e) => e.lane.startsWith(k)))
+              const t = packTexts(newPack)
+              return (
+                <div style={{ marginTop: '0.6rem', borderTop: '1px solid var(--line)', paddingTop: '0.5rem' }}>
+                  <strong style={{ fontSize: '0.9rem' }}>Packaging</strong>
+                  {packRows.map((e) => (
+                    <div key={e.id} style={{ fontSize: '0.85rem', color: 'var(--ink2)' }}>{LANE_LABEL[e.lane]} {fmtDay(e.entry_date)}: {e.text}</div>
+                  ))}
+                  {kinds.length > 0 && (
+                    <>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'flex-end', marginTop: 4 }}>
+                        {kinds.includes('canning') && <label style={{ fontSize: '0.8rem' }}>Can pallets<input type="number" min="0" step="1" value={newPack.pallets} onChange={(e) => setNewPack({ ...newPack, pallets: e.target.value.replace(/\D/g, '') })} style={{ width: 70, display: 'block' }} /></label>}
+                        {kinds.includes('kegging') && [50, 30, 20].map((l) => (
+                          <label key={l} style={{ fontSize: '0.8rem' }}>{l} L kegs<input type="number" min="0" step="1" value={newPack[`kegs_${l}`]} onChange={(e) => setNewPack({ ...newPack, [`kegs_${l}`]: e.target.value.replace(/\D/g, '') })} style={{ width: 70, display: 'block' }} /></label>
+                        ))}
+                        <label style={{ fontSize: '0.8rem' }}>Day<input type="date" value={packDay} onChange={(e) => setPackDay(e.target.value)} style={{ display: 'block' }} /></label>
+                        <button disabled={!packDay || !(t.canning || t.kegging)} onClick={() => run(() => addBookingPackaging(booking, newPack, packDay))}>Add packaging</button>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--ink2)', marginTop: 2 }}>Goes in the free Canning / Kegging column that day (or the next day one's free).</div>
+                    </>
+                  )}
+                </div>
+              )
+            })()}
           </div>
         )}
         {error && <p style={{ color: 'crimson' }}>{error}</p>}
