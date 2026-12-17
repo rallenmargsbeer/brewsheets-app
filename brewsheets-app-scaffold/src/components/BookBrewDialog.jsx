@@ -4,9 +4,8 @@ import { addDays, todayIso, stepsForTank, planSteps, suggestBrightTank, btFreeAf
 import { beerStyle, savedBeerStyle, looseKey } from '../lib/beerColours'
 import TurnSize, { isHighGravity, DEFAULT_KETTLE_FILL_L } from './TurnSize.jsx'
 import { LITRES_PER_PALLET, CANS_PER_PALLET, CUBES_PER_PALLET } from '../lib/packaging'
-import { loadForecast, forecastIndex, suggestPackSplit, profileOf, YIELD } from '../lib/forecast'
-import { listStock, stockByBeer } from '../lib/stock'
-import { loadSkuEfficiency } from '../lib/efficiency'
+import { profileOf, YIELD } from '../lib/forecast'
+import { loadPackDemand, suggestPack } from '../lib/packSuggest'
 
 const TURN_SIZES = [500, 1000, 1500, 2500]
 const fmt = (isoDate) => new Date(`${isoDate}T00:00:00`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })
@@ -40,9 +39,7 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
   // Forecast and stock, for a suggested cubes / kegs split.
   const [demand, setDemand] = useState(null)
   useEffect(() => {
-    Promise.all([loadForecast(), listStock(), loadSkuEfficiency().catch(() => () => null)])
-      .then(([f, st, effFor]) => setDemand({ fc: forecastIndex(f), stock: stockByBeer(st), weeks: f.coverWeeks, effFor }))
-      .catch(() => setDemand(null))
+    loadPackDemand().then(setDemand).catch(() => setDemand(null))
   }, [])
 
   const template = templates.find((t) => t.id === templateId)
@@ -217,21 +214,9 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
   const overPacked = packLitres > batchL
   const packWhen = packAt
   const recipeName = realRecipes.find((r) => r.id === recipeId)?.name
-  const split = useMemo(() => {
-    if (!demand) return null
-    const packDate = packWhen?.date ?? addDays(brewDate, 21)
-    // Packaged litres from this beer's average overall efficiency (last 12 months), else the usual yield.
-    const eff = demand.effFor(beerName) ?? (recipeName ? demand.effFor(recipeName) : null)
-    const useEff = eff && eff.n >= 2
-    const packagedL = batchL * (useEff ? eff.overall : YIELD)
-    const args = { fc: demand.fc, stock: demand.stock, packDate, packagedL }
-    // The forecast may name the beer as the recipe does ("Pale Ale") or as the schedule ("Pale").
-    const sp = suggestPackSplit({ ...args, beer: beerName }) ?? (recipeName ? suggestPackSplit({ ...args, beer: recipeName }) : null)
-    if (!sp) return null
-    const pallets = Math.floor(sp.cubesL / LITRES_PER_PALLET + 0.25) // whole pallets, rounding down unless nearly full
-    const kegs = Math.max(0, Math.floor((packagedL - pallets * LITRES_PER_PALLET) / 50))
-    return { ...sp, pallets, kegs, packagedL, packDate, eff: useEff ? eff : null }
-  }, [demand, beerName, recipeName, brewDate, batchL, packWhen?.date])
+  const split = useMemo(
+    () => suggestPack({ demand, beerName, recipeName, batchL, packDate: packWhen?.date ?? addDays(brewDate, 21) }),
+    [demand, beerName, recipeName, brewDate, batchL, packWhen?.date])
 
   return (
     <div className="sc-overlay" onClick={onClose}>
