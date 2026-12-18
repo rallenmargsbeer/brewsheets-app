@@ -261,14 +261,16 @@ export function brewPlan({ stock, fc, brews, months = 3, today = todayIso() }) {
     for (let i = 0, d = today; i < days; i++, d = addDays(d, 1)) {
       // Stock held this morning (after today's packaging) against the next weeks' sales.
       level += supply.get(d) ?? 0
+      const soon = d >= reachable && level < window && fixedSoon({ i, level, daily, supplyOn: (k) => supply.get(addDays(today, k)) ?? 0, coverDays })
+      if (soon) early = null
       if (d < reachable) {
         early = level < window ? (early ?? d) : null
-      } else if (window - level > worst) {
+      } else if (!soon && window - level > worst) {
         const by = addDays(d, -leadDays) < start ? start : addDays(d, -leadDays)
         needByMonth.set(monthOf(by), (needByMonth.get(monthOf(by)) ?? 0) + (window - level - worst) / yld)
         worst = window - level
       }
-      if (d >= reachable && level < window && !belowMin) belowMin = early ?? d
+      if (d >= reachable && !soon && level < window && !belowMin) belowMin = early ?? d
       demandC += fc.perDay(beer, 'cube', d)
       demandK += fc.perDay(beer, 'keg', d)
       level -= daily[i]
@@ -300,6 +302,17 @@ export function brewPlan({ stock, fc, brews, months = 3, today = todayIso() }) {
       priority: priorityOf(beer),
     }
   }).sort(byUrgency)
+}
+
+// A shortfall on day i (index from today) that brews already on the schedule fix within a week
+// isn't a reason to brew again: a weekend or a slow tank can push a booked brew's ready day a few
+// days past the template's, and a new brew couldn't be ready any sooner.
+const GRACE_DAYS = 7
+function fixedSoon({ i, level, daily, supplyOn, coverDays }) {
+  let l = level
+  for (let j = 1; j <= GRACE_DAYS; j++) l += supplyOn(i + j) - (daily[i + j - 1] ?? 0)
+  const w = daily.slice(i + GRACE_DAYS, i + GRACE_DAYS + coverDays).reduce((a, x) => a + x, 0)
+  return w - l <= 1
 }
 
 // How far ahead the brewhouse plan looks for busy months, whatever period is on screen.
@@ -492,7 +505,8 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
     for (let i = 0, d = today; i < days; i++, d = addDays(d, 1)) {
       level += supply.get(d) ?? 0
       if (d < reachable) early = window - level > 1 ? (early ?? d) : null
-      while (d >= reachable && window - level > 1) {
+      else if (window - level > 1 && fixedSoon({ i, level, daily, supplyOn: (k) => supply.get(addDays(today, k)) ?? 0, coverDays })) early = null
+      while (d >= reachable && window - level > 1 && !fixedSoon({ i, level, daily, supplyOn: (k) => supply.get(addDays(today, k)) ?? 0, coverDays })) {
         const by = addDays(d, -leadDays)
         const from = early ?? d
         early = null
