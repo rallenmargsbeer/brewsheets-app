@@ -70,7 +70,10 @@ export const daysInMonth = (monthIso) => {
 // how much the brewhouse can brew in a month.
 export const DEFAULT_COVER_WEEKS = 6
 export const DEFAULT_CAPACITY_L = 125000
-export const SETTING = { coverWeeks: 'stock_cover_weeks', capacityL: 'brewhouse_month_l' }
+export const SETTING = { coverWeeks: 'stock_cover_weeks', capacityL: 'brewhouse_month_l', firstBrew: 'next_brew_day' }
+// The next free brew day (e.g. after the Christmas break) is kept as a number, 20270111.
+const dateFromNum = (n) => (n ? `${String(n).slice(0, 4)}-${String(n).slice(4, 6)}-${String(n).slice(6, 8)}` : null)
+export const dateToNum = (iso) => (iso ? Number(iso.replaceAll('-', '')) : null)
 
 export async function loadForecast() {
   const [f, s] = await Promise.all([
@@ -83,6 +86,7 @@ export async function loadForecast() {
     rows: f.data,
     coverWeeks: val(SETTING.coverWeeks) ?? DEFAULT_COVER_WEEKS,
     capacityL: val(SETTING.capacityL) ?? DEFAULT_CAPACITY_L,
+    firstBrew: dateFromNum(val(SETTING.firstBrew)),
   }
 }
 
@@ -97,7 +101,7 @@ export async function saveForecast(beer, format, month, qty) {
 }
 
 // Lookups by beer (matched loosely, "Pale" = "Pale Ale") and format.
-export function forecastIndex({ rows, coverWeeks = DEFAULT_COVER_WEEKS }) {
+export function forecastIndex({ rows, coverWeeks = DEFAULT_COVER_WEEKS, firstBrew = null }) {
   const qty = new Map() // "beer|format|month" -> qty
   const beers = new Map() // match key -> display name
   for (const r of rows) {
@@ -108,6 +112,7 @@ export function forecastIndex({ rows, coverWeeks = DEFAULT_COVER_WEEKS }) {
   const perDay = (beer, format, iso) => month(beer, format, monthOf(iso)) / daysInMonth(iso)
   return {
     coverWeeks,
+    firstBrew,
     beers: [...beers.values()],
     has: (beer) => beers.has(beerMatch(beer)),
     month,
@@ -205,6 +210,8 @@ export async function loadPlanning({ days = 400, today = todayIso() } = {}) {
 // stock now, plus beer coming out of tanks and booked brews on their ready day, less forecast
 // demand day by day, kept above the target (the next `fc.coverWeeks` weeks of forecast sales).
 export function brewPlan({ stock, fc, brews, months = 3, today = todayIso() }) {
+  // No new brew before the next free brew day (e.g. after the Christmas break).
+  const start = fc.firstBrew && fc.firstBrew > today ? fc.firstBrew : today
   const end = addDays(today, Math.round(months * 30.44))
   const stockOf = new Map()
   for (const [beer, s] of stock) {
@@ -244,15 +251,22 @@ export function brewPlan({ stock, fc, brews, months = 3, today = todayIso() }) {
     let worst = 0
     let belowMin = null
     let runsOut = null
+    // A brew booked today can't be packaged before its lead time. A dip under the goal that
+    // packaging already on the schedule fixes before then isn't a reason to brew: only a
+    // shortfall still there when a new brew could arrive counts (from the day it began).
+    const reachable = addDays(start, leadDays)
+    let early = null
     for (let i = 0, d = today; i < days; i++, d = addDays(d, 1)) {
       // Stock held this morning (after today's packaging) against the next weeks' sales.
       level += supply.get(d) ?? 0
-      if (window - level > worst) {
-        const by = addDays(d, -leadDays) < today ? today : addDays(d, -leadDays)
+      if (d < reachable) {
+        early = level < window ? (early ?? d) : null
+      } else if (window - level > worst) {
+        const by = addDays(d, -leadDays) < start ? start : addDays(d, -leadDays)
         needByMonth.set(monthOf(by), (needByMonth.get(monthOf(by)) ?? 0) + (window - level - worst) / yld)
         worst = window - level
       }
-      if (level < window && !belowMin) belowMin = d
+      if (d >= reachable && level < window && !belowMin) belowMin = early ?? d
       demandC += fc.perDay(beer, 'cube', d)
       demandK += fc.perDay(beer, 'keg', d)
       level -= daily[i]
@@ -279,7 +293,7 @@ export function brewPlan({ stock, fc, brews, months = 3, today = todayIso() }) {
       needByMonth,
       belowMin,
       runsOut,
-      brewBy: belowMin ? (addDays(belowMin, -leadDays) < today ? today : addDays(belowMin, -leadDays)) : null,
+      brewBy: belowMin ? (addDays(belowMin, -leadDays) < start ? start : addDays(belowMin, -leadDays)) : null,
       brewhouse,
       priority: priorityOf(beer),
     }
@@ -443,6 +457,7 @@ function workdayOnOrBefore(iso) {
 export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new Map(), fvDaysOf = () => null, belowMin = new Map(), months = LOOKAHEAD_MONTHS, today = todayIso() }) {
   const days = Math.round(months * 30.44)
   const coverDays = fc.coverWeeks * 7
+  const start = fc.firstBrew && fc.firstBrew > today ? fc.firstBrew : today
   const stockOf = new Map()
   for (const [beer, s] of stock) {
     const k = beerMatch(beer)
@@ -471,11 +486,18 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
     }
     let level = Math.max(0, s.cubes) * CUBE_L + Math.max(0, s.kegs) * KEG_L + Math.max(0, s.smallKegL)
     let window = daily.slice(0, coverDays).reduce((a, x) => a + x, 0)
+    // As in brewPlan: dips that scheduled packaging fixes before a new brew could arrive don't
+    // need a brew; a shortfall still there by then is late from the day it began.
+    const reachable = addDays(start, leadDays)
+    let early = null
     for (let i = 0, d = today; i < days; i++, d = addDays(d, 1)) {
       level += supply.get(d) ?? 0
-      while (window - level > 1) {
+      if (d < reachable) early = window - level > 1 ? (early ?? d) : null
+      while (d >= reachable && window - level > 1) {
         const by = addDays(d, -leadDays)
-        list.push({ beer, size, brewhouse, leadDays, priority: priorityOf(beer), neededFor: d, brewBy: by < today ? today : by, late: by < today, early: false })
+        const from = early ?? d
+        early = null
+        list.push({ beer, size, brewhouse, leadDays, priority: priorityOf(beer), neededFor: from, brewBy: by < start ? start : by, late: from < d || by < start, early: false })
         level += size * yld
       }
       level -= daily[i]
@@ -523,13 +545,13 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
   for (const x of bh) {
     let placed = false
     if (!x.late) {
-      for (let d = x.brewBy; d >= today; d = addDays(d, -1)) {
+      for (let d = x.brewBy; d >= start; d = addDays(d, -1)) {
         const slot = slotOn(x, d)
         if (slot) { take(x, d, slot, false); placed = true; break }
       }
     }
     if (placed) continue
-    for (let d = today; d <= horizon; d = addDays(d, 1)) {
+    for (let d = start; d <= horizon; d = addDays(d, 1)) {
       const slot = slotOn(x, d)
       if (slot) { take(x, d, slot, true); placed = true; break }
     }
@@ -552,6 +574,6 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
     if (cand) { swapped.add(cand); x.swap = { beer: cand.beer, tank: cand.tank, tankId: fvByName.get(cand.tank)?.id ?? null, start: cand.start, until: belowMin.get(beerMatch(cand.beer)) ?? null } }
   }
 
-  for (const x of list) if (!x.brewhouse) x.bookOn = x.brewBy <= today ? today : workdayOnOrBefore(x.brewBy)
+  for (const x of list) if (!x.brewhouse) x.bookOn = x.brewBy <= start ? start : workdayOnOrBefore(x.brewBy)
   return list.sort((p, q) => p.bookOn.localeCompare(q.bookOn) || p.priority - q.priority)
 }
