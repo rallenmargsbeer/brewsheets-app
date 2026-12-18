@@ -543,9 +543,10 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
   }
   // A way to brew x starting on d: its brew days and an FV, smallest that fits. The brew always
   // fills the FV (never a part-filled tank), so a bigger FV means a bigger brew.
-  const slotOn = (x, d) => {
+  // exact: only an FV of the beer's own size (no bigger brew to fill a bigger FV).
+  const slotOn = (x, d, exact = false) => {
     if (isWeekend(d)) return null
-    for (const t of fvs.filter((f) => f.capacity >= x.size).sort((p, q) => p.capacity - q.capacity)) {
+    for (const t of fvs.filter((f) => (exact ? f.capacity === x.size : f.capacity >= x.size)).sort((p, q) => p.capacity - q.capacity)) {
       const plan = fill(d, Math.ceil(t.capacity / TURN_L))
       if (!plan) continue
       const last = plan[plan.length - 1].date
@@ -566,23 +567,33 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
     let placed = false
     if (!x.late) {
       // Fill the brewhouse from the front so no brew day is left empty: the earliest free day
-      // up to PULL_FORWARD_DAYS before the brew-by date. Failing that, any earlier free day
-      // (shown as early) before falling back to late.
+      // up to PULL_FORWARD_DAYS before the brew-by date, then any earlier free day (shown as
+      // early). An FV of the beer's own size comes first, on any of those days; a bigger FV
+      // (a bigger brew, to fill it) only when none is free by the brew-by date.
       const from = addDays(x.brewBy, -PULL_FORWARD_DAYS) < start ? start : addDays(x.brewBy, -PULL_FORWARD_DAYS)
-      for (let d = from; d <= x.brewBy; d = addDays(d, 1)) {
-        const slot = slotOn(x, d)
-        if (slot) { take(x, d, slot, false); placed = true; break }
-      }
-      for (let d = addDays(from, -1); !placed && d >= start; d = addDays(d, -1)) {
-        const slot = slotOn(x, d)
-        if (slot) { take(x, d, slot, false); placed = true; break }
+      for (const exact of [true, false]) {
+        for (let d = from; !placed && d <= x.brewBy; d = addDays(d, 1)) {
+          const slot = slotOn(x, d, exact)
+          if (slot) { take(x, d, slot, false); placed = true }
+        }
+        for (let d = addDays(from, -1); !placed && d >= start; d = addDays(d, -1)) {
+          const slot = slotOn(x, d, exact)
+          if (slot) { take(x, d, slot, false); placed = true }
+        }
+        if (placed) break
       }
     }
     if (placed) continue
+    // Late: the first free day, but wait up to GRACE_DAYS for an FV of the beer's own size
+    // rather than brew more to fill a bigger one.
+    let firstAny = null
     for (let d = start; d <= horizon; d = addDays(d, 1)) {
-      const slot = slotOn(x, d)
-      if (slot) { take(x, d, slot, true); placed = true; break }
+      const own = slotOn(x, d, true)
+      if (own) { take(x, d, own, true); placed = true; break }
+      if (!firstAny) { const any = slotOn(x, d); if (any) firstAny = { d, slot: any } }
+      if (firstAny && daysBetween(firstAny.d, d) >= GRACE_DAYS) break
     }
+    if (!placed && firstAny) { take(x, firstAny.d, firstAny.slot, true); placed = true }
     if (!placed) Object.assign(x, { bookOn: horizon, late: true, noRoom: true })
   }
 
