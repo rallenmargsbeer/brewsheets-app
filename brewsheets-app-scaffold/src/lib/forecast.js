@@ -493,7 +493,9 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
     }
     // Batch size from the next three months' brewhouse litres a month.
     const monthlyL = (daily.slice(0, 91).reduce((a, x) => a + x, 0) / 3) / yld
-    const size = batchSizeFor(beer, monthlyL)
+    // Never a part-filled tank: round up to the smallest FV that size fills.
+    const want = batchSizeFor(beer, monthlyL)
+    const size = fvs.map((f) => f.capacity).filter((c) => c >= want).sort((a, b) => a - b)[0] ?? want
     const supply = new Map()
     for (const b of brews.filter((x) => beerMatch(x.beer) === k)) {
       const d = b.ready < today ? today : b.ready
@@ -539,13 +541,14 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
     }
     return left > 0 || out.length > 2 ? null : out
   }
-  // A way to brew x starting on d: its brew days and an FV, smallest that fits.
+  // A way to brew x starting on d: its brew days and an FV, smallest that fits. The brew always
+  // fills the FV (never a part-filled tank), so a bigger FV means a bigger brew.
   const slotOn = (x, d) => {
     if (isWeekend(d)) return null
-    const plan = fill(d, Math.ceil(x.size / TURN_L))
-    if (!plan) return null
-    const last = plan[plan.length - 1].date
     for (const t of fvs.filter((f) => f.capacity >= x.size).sort((p, q) => p.capacity - q.capacity)) {
+      const plan = fill(d, Math.ceil(t.capacity / TURN_L))
+      if (!plan) continue
+      const last = plan[plan.length - 1].date
       const stay = fvDaysOf(x.beer, t) ?? profileOf(x.beer).fvDays
       const to = addDays(last, stay - 1)
       if (free(t.id, d, to)) return { plan, tank: t, to, ready: addDays(to, 1) }
@@ -555,7 +558,7 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
   const take = (x, d, slot, late) => {
     for (const p of slot.plan) used.set(p.date, (used.get(p.date) ?? 0) + p.turns)
     taken.push({ tankId: slot.tank.id, from: d, to: slot.to })
-    Object.assign(x, { bookOn: d, tank: slot.tank, ready: slot.ready, late, early: !late && daysBetween(d, x.brewBy) > PULL_FORWARD_DAYS })
+    Object.assign(x, { bookOn: d, tank: slot.tank, size: slot.tank.capacity, ready: slot.ready, late, early: !late && daysBetween(d, x.brewBy) > PULL_FORWARD_DAYS })
   }
   // The brew needed soonest gets first pick of brew days and FVs; the priority list breaks ties.
   const bh = list.filter((x) => x.brewhouse).sort((p, q) => p.neededFor.localeCompare(q.neededFor) || p.priority - q.priority)
