@@ -229,12 +229,14 @@ export function splitAtFilter(steps) {
 // fv: FV jobs up to and including Filter; bt: jobs after Filter (in the bright tank);
 // afterFilter: the template's own jobs after Filter (for a beer left in the FV);
 // pack: when packaging happens (the Can & Keg job, else the working day after Filter).
-export function planSteps(brewDate, steps) {
+// hold: extra days the beer stays in the FV before Filter (e.g. waiting for a free bright tank);
+// Filter and everything after it move that much later.
+export function planSteps(brewDate, steps, hold = 0) {
   const { fvSteps, filterStep, btSteps, afterFilter } = splitAtFilter(steps)
   const at = (s, shift = 0) => ({ ...s, date: addDays(brewDate, s.day - 1 + shift) })
   if (!filterStep) return { fv: fvSteps.map((s) => at(s)), filter: null, bt: [], afterFilter: [], pack: null }
-  const raw = addDays(brewDate, filterStep.day - 1)
-  const shift = daysBetween(raw, nextWorkday(raw))
+  const raw = addDays(brewDate, filterStep.day - 1 + hold)
+  const shift = hold + daysBetween(raw, nextWorkday(raw))
   const filter = at(filterStep, shift)
   const fv = [...fvSteps.slice(0, -1).map((s) => at(s)), filter]
   const later = (list) => {
@@ -361,7 +363,7 @@ export function defaultTurnSlots(brewDate, n, taken = new Set()) {
   return out
 }
 
-export async function createBooking({ brewDate, beerName, recipeId, template, tank, brightTank, turnVolumeL, kettleFillL, turnQuantity, turnSlots, packSlots, notes, pack }) {
+export async function createBooking({ brewDate, beerName, recipeId, template, tank, brightTank, turnVolumeL, kettleFillL, turnQuantity, turnSlots, packSlots, notes, pack, holdDays = 0 }) {
   const { data: booking, error } = await supabase
     .from('brew_bookings')
     .insert({
@@ -388,7 +390,7 @@ export async function createBooking({ brewDate, beerName, recipeId, template, ta
   // AM Brew 2, PM Brew 1, PM Brew 2 from the brew day.
   const slots = turnSlots?.length ? turnSlots : defaultTurnSlots(brewDate, turnQuantity || 0)
   for (const t of slots) entries.push({ entry_date: t.date, slot: t.slot, lane: t.lane, text: beerName, booking_id: booking.id })
-  const plan = planSteps(brewDate, stepsForTank(template, tank))
+  const plan = planSteps(brewDate, stepsForTank(template, tank), holdDays)
   // The template's day-1 PM cell is the beer's name; use this booking's beer.
   const fvRow = (s) => ({ entry_date: s.date, slot: s.slot, lane: 'tank', tank_id: tank.id, text: s.task === template.name ? beerName : s.task, booking_id: booking.id })
   for (const s of brightTank && plan.filter ? plan.fv : [...plan.fv, ...plan.afterFilter]) entries.push(fvRow(s))
