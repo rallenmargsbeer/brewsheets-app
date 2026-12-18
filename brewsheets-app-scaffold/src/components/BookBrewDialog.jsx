@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { tankLabel } from '../lib/tanks'
-import { addDays, todayIso, stepsForTank, planSteps, suggestBrightTank, btFreeAfter, emptyingDays, listScheduleEntries, saveScheduleEntry, createBooking, packTexts, defaultTurnSlots, TURN_SLOTS, MAX_TURNS_PER_DAY, BREW_LANES, LANE_LABEL, isWeekend, nextWorkday, addWorkdays, saveBeerColour, freePackLane, freePackSlots, createMixBooking } from '../lib/schedule'
+import { addDays, todayIso, stepsForTank, planSteps, suggestBrightTank, btFreeAfter, emptyingDays, listScheduleEntries, saveScheduleEntry, createBooking, packTexts, defaultTurnSlots, TURN_SLOTS, MAX_TURNS_PER_DAY, BREW_LANES, LANE_LABEL, isWeekend, nextWorkday, addWorkdays, saveBeerColour, freePackLane, freePackSlots, createMixBooking, daysBetween } from '../lib/schedule'
 import { beerStyle, savedBeerStyle, looseKey } from '../lib/beerColours'
 import TurnSize, { isHighGravity, DEFAULT_KETTLE_FILL_L } from './TurnSize.jsx'
 import { LITRES_PER_PALLET, CANS_PER_PALLET, CUBES_PER_PALLET } from '../lib/packaging'
@@ -33,7 +33,8 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
   const [packPick, setPackPick] = useState({}) // kind -> 'date|slot|lane' when both columns are taken
   const [colours, setColours] = useState(null) // { bg, fg } for a beer with no colours yet
   const [picked, setPicked] = useState(null) // brewhouse turn slots picked by hand; null = suggested
-  const [btChoice, setBtChoice] = useState('auto') // 'auto' = use the suggestion, '' = none, or a tank id
+  const [btChoice, setBtChoice] = useState('auto')
+  const [keepFilter, setKeepFilter] = useState(false) // true = keep the template's filter day even with no bright tank free // 'auto' = use the suggestion, '' = none, or a tank id
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   // Forecast and stock, for a suggested cubes / kegs split.
@@ -81,7 +82,7 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
   // tanks (a week either side, for emptying and weekend moves).
   useEffect(() => {
     if (!brewDate) return
-    const until = addDays(brewDate, lastDay + 24)
+    const until = addDays(brewDate, lastDay + 50) // room to hold the beer in the FV for a bright tank
     listScheduleEntries(addDays(brewDate, -7), until)
       .then(setWindowEntries)
       .catch(() => setWindowEntries([]))
@@ -151,8 +152,27 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
   }
 
   // Filter day (never a weekend) moves the beer to a bright tank; suggest one that's free
-  // from then until it's packaged and the tank is emptied.
-  const plan = planSteps(brewDate, steps)
+  // from then until it's packaged and the tank is emptied. When none is free on the template's
+  // filter day, hold the beer in the FV until the first day one is (while the FV stays free).
+  const basePlan = planSteps(brewDate, steps)
+  const autoHold = useMemo(() => {
+    if (isMix || !basePlan.filter || !tank) return { hold: 0 }
+    const litres = turnVolume * turns
+    if (suggestBrightTank(brightTanks, windowEntries, basePlan.filter.date, basePlan.pack?.date, litres)) return { hold: 0 }
+    let last = basePlan.filter.date
+    for (let h = 1; h <= 35; h++) {
+      const p = planSteps(brewDate, steps, h)
+      if (p.filter.date === last) continue
+      // The FV has to stay free for the extra days.
+      if (windowEntries.some((e) => e.tank_id === tank.id && (e.text ?? '').trim() && e.entry_date > last && e.entry_date <= p.filter.date)) return { hold: 0, fvBusy: true }
+      last = p.filter.date
+      const bt = suggestBrightTank(brightTanks, windowEntries, p.filter.date, p.pack?.date, litres)
+      if (bt) return { hold: h, bt }
+    }
+    return { hold: 0 }
+  }, [isMix, brewDate, steps, tank, brightTanks, windowEntries, turnVolume, turns]) // eslint-disable-line react-hooks/exhaustive-deps
+  const hold = !keepFilter && btChoice === 'auto' ? autoHold.hold : 0
+  const plan = hold ? planSteps(brewDate, steps, hold) : basePlan
   // A mix: in on the mix day, Can & Keg the next working day.
   const batchL = isMix ? Number(mixL) || 0 : turnVolume * turns
   const mixPack = { date: addWorkdays(brewDate, 1), slot: 'AM' }
@@ -197,7 +217,7 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
       for (const [id, t] of Object.entries(moves)) await saveScheduleEntry({ id, entry_date: t.date, slot: t.slot, lane: t.lane })
       const b = isMix
         ? await createMixBooking({ date: brewDate, beerName: beerName.trim(), brightTank: mixTank, litres: batchL, pack, packSlots, notes })
-        : await createBooking({ brewDate, beerName: beerName.trim(), recipeId, template, tank, brightTank, turnVolumeL: turnVolume, kettleFillL: isHighGravity(turnVolume) ? kettleFill : null, turnQuantity: turns, turnSlots, packSlots, notes, pack })
+        : await createBooking({ brewDate, beerName: beerName.trim(), recipeId, template, tank, brightTank, turnVolumeL: turnVolume, kettleFillL: isHighGravity(turnVolume) ? kettleFill : null, turnQuantity: turns, turnSlots, packSlots, notes, pack, holdDays: hold })
       onBooked(b)
     } catch (e) {
       setError(e.message)
@@ -360,6 +380,20 @@ export default function BookBrewDialog({ tanks, brightTanks = [], recipes, templ
                 <option value="">Leave in the FV for now</option>
               </select>
             </label>
+          )}
+          {filterStep && hold > 0 && (
+            <p className="sc-warn" style={{ margin: 0 }}>
+              No bright tank is free from {fmt(basePlan.filter.date)}, so Filter is moved to {fmt(filterDate)} ({daysBetween(basePlan.filter.date, filterDate)} day{daysBetween(basePlan.filter.date, filterDate) === 1 ? '' : 's'} longer in the FV), when {tankLabel(suggestedBt?.name ?? '')} is free. Packaging moves with it.{' '}
+              <button type="button" className="secondary" style={{ padding: '1px 8px', fontSize: '0.75rem' }} onClick={() => setKeepFilter(true)}>Keep {fmt(basePlan.filter.date)}</button>
+            </p>
+          )}
+          {filterStep && keepFilter && autoHold.hold > 0 && (
+            <p className="stock-muted" style={{ margin: 0, fontSize: '0.8rem' }}>
+              Keeping the template's filter day. <button type="button" className="secondary" style={{ padding: '1px 8px', fontSize: '0.75rem' }} onClick={() => setKeepFilter(false)}>Move Filter to when a bright tank is free</button>
+            </p>
+          )}
+          {filterStep && btChoice === 'auto' && !suggestedBt && autoHold.fvBusy && (
+            <p className="sc-warn" style={{ margin: 0 }}>The FV is booked again before a bright tank frees up, so Filter can't be held back.</p>
           )}
           {filterStep && btChoice === 'auto' && !suggestedBt && (
             <p className="sc-warn" style={{ margin: 0 }}>No bright tank is empty and big enough from {fmt(filterDate)} until it's packaged ({fmt(packDate)}) and emptied. Pick one anyway, or leave it in the FV and move it later.</p>
