@@ -89,6 +89,8 @@ Results land in `unl_dataset` (key → JSON):
 - **Brew plan** (`src/lib/forecast.js` brewPlan / brewsToBook): a dip under the stock goal that booked
   packaging fixes before a new brew could be ready (lead time) is not a reason to brew. No new brew is
   suggested before the "Next free brew day" setting (Forecast page; `brew_settings.next_brew_day`, e.g. 20270111).
+  The beer that runs short first always goes first (ordering, slots, capacity crunch, swaps); the
+  PRIORITY list (ITP, Mermid, ...) only breaks ties between beers that run short the same day.
 - Packaging cells on the Schedule work out their beer from the booking, then cell colour; double-click
   shows the brewed batch.
 

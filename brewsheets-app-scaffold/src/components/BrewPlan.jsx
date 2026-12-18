@@ -215,13 +215,13 @@ export function BrewsToBookTable({ list, months, weeks }) {
         </tbody>
       </table>
       <p className="stock-muted" style={{ fontSize: '0.8rem', padding: '0 0.9rem' }}>
-        {rows.length} brew{rows.length === 1 ? '' : 's'}, {total.toLocaleString()} L through the brewhouse, on top of what's booked. Each brew is placed on the schedule as it stands: a weekday with brewhouse turns free (at most {TURNS_PER_DAY} a day, so a 10,000 L batch takes two days) and an FV big enough that's empty from brew day until its Filter day (from the cellar template). It goes on the latest such day before stock would drop under the goal, highest priority beers first; when there's no room in time it takes the first free slot, with a suggested swap where a lower priority booked brew can wait. Packaged litres use each beer's own overall efficiency from Unleashed (80% where there are fewer than 2 finished batches).
+        {rows.length} brew{rows.length === 1 ? '' : 's'}, {total.toLocaleString()} L through the brewhouse, on top of what's booked. Each brew is placed on the schedule as it stands: a weekday with brewhouse turns free (at most {TURNS_PER_DAY} a day, so a 10,000 L batch takes two days) and an FV big enough that's empty from brew day until its Filter day (from the cellar template). It goes on the latest such day before stock would drop under the goal, the beer that runs short first going first; when there's no room in time it takes the first free slot, with a suggested swap where a booked brew for a beer that runs short later can wait. Packaged litres use each beer's own overall efficiency from Unleashed (80% where there are fewer than 2 finished batches).
       </p>
     </div>
   )
 }
 
-export const planNote = (weeks) => `Litres are packaged litres (a cube is 6 L, a keg 50 L). Hold ${weeks} wks = the next ${weeks} weeks of forecast sales, the stock to keep on hand; it rolls forward day by day, so it rises ahead of busy months. In tank and booked brews count from the day after they're filtered, at each beer's own overall efficiency from Unleashed (${Math.round(YIELD * 100)}% where there are fewer than 2 finished batches) (batch size from the brew cell, e.g. "8 Ball 1500L", or the FV's size). Brew more is brewhouse litres to brew in the period to keep ${weeks} weeks of stock, including beer that has to be brewed early because a later month needs more than the brewhouse limit (the plan looks ${LOOKAHEAD_MONTHS} months ahead); brew by is the beer's FV days (from its cellar template) plus a day before stock would drop below the goal, or sooner when brewing early. When the brewhouse can't keep up, ${PRIORITY.join(', ')} get brewed first, in that order. Megsy is mixed in a bright tank in a day, so it doesn't count against the brewhouse limit or get brewed early.`
+export const planNote = (weeks) => `Litres are packaged litres (a cube is 6 L, a keg 50 L). Hold ${weeks} wks = the next ${weeks} weeks of forecast sales, the stock to keep on hand; it rolls forward day by day, so it rises ahead of busy months. In tank and booked brews count from the day after they're filtered, at each beer's own overall efficiency from Unleashed (${Math.round(YIELD * 100)}% where there are fewer than 2 finished batches) (batch size from the brew cell, e.g. "8 Ball 1500L", or the FV's size). Brew more is brewhouse litres to brew in the period to keep ${weeks} weeks of stock, including beer that has to be brewed early because a later month needs more than the brewhouse limit (the plan looks ${LOOKAHEAD_MONTHS} months ahead); brew by is the beer's FV days (from its cellar template) plus a day before stock would drop below the goal, or sooner when brewing early. When the brewhouse can't keep up, the beer that runs short first gets brewed first; beers that run short on the same day go in this order: ${PRIORITY.join(', ')}. Megsy is mixed in a bright tank in a day, so it doesn't count against the brewhouse limit or get brewed early.`
 
 // Compact brew plan for the schedule page: what needs brewing and by when.
 // `refreshKey`: bump it after booking a brew so the plan (and brews to book) reload.
@@ -303,7 +303,7 @@ export function CapacityTable({ plan, compact = false }) {
       </table>
       {plan.short >= 50 && (
         <p className="cap-warn">
-          {litres(plan.short)} can't be brewed in time, even running the brewhouse at its limit from now. It's caught up in the next months with spare capacity (shown as catch-up), lowest priority beers last, but stock will dip under the goal until then.
+          {litres(plan.short)} can't be brewed in time, even running the brewhouse at its limit from now. It's caught up in the next months with spare capacity (shown as catch-up), beers that run short first first, but stock will dip under the goal until then.
           {plan.never >= 50 && ` ${litres(plan.never)} doesn't fit at all in the next ${plan.months.length} months.`}
         </p>
       )}

@@ -17,8 +17,8 @@ export const LEAD_DAYS = 21
 export const TURNS_PER_DAY = 3
 export const TURN_L = 2500
 
-// When the brewhouse can't keep up, these get brewed first, in this order; the rest share
-// what's left.
+// Tie-break only: the beer that runs short first always goes first (also when the brewhouse
+// can't keep up); between beers that run short on the same day, these go first, in this order.
 export const PRIORITY = ['In The Pines', 'Mermid', 'Kolsch', 'Megsy', 'Riverdog', 'Drift']
 export const priorityOf = (beer) => {
   const i = PRIORITY.findIndex((p) => beerMatch(p) === beerMatch(beer))
@@ -312,7 +312,8 @@ export const LOOKAHEAD_MONTHS = 12
 export function levelBrewing({ plan: all, brews, capacityL = DEFAULT_CAPACITY_L, today = todayIso() }) {
   const sum = (m) => [...m.values()].reduce((a, x) => a + x, 0)
   // Mixed beers (Megsy) don't use the brewhouse.
-  const plan = all.filter((r) => r.brewhouse).sort((a, b) => a.priority - b.priority)
+  // The beer that runs short first gets the brewhouse first; the priority list breaks ties.
+  const plan = all.filter((r) => r.brewhouse).sort((a, b) => (a.belowMin ?? '9999').localeCompare(b.belowMin ?? '9999') || a.priority - b.priority)
   const first = monthOf(today)
   const lastNeed = plan.reduce((a, r) => [...r.needByMonth].reduce((b, [m, l]) => (l > 1 && m > b ? m : b), a), first)
   const months = []
@@ -330,19 +331,15 @@ export function levelBrewing({ plan: all, brews, capacityL = DEFAULT_CAPACITY_L,
   for (let i = months.length - 1; i >= 0; i--) {
     const row = months[i]
     const want = new Map(plan.map((r) => [r.beer, (row.need.get(r.beer) ?? 0) + (carry.get(r.beer) ?? 0)]))
-    // Fill the month in priority order; the unlisted beers share what's left. What doesn't
-    // fit moves to the month before (or, this month, is too late).
+    // Fill the month with the beers that run short first. What doesn't fit moves to the
+    // month before (or, this month, is too late).
     let room = Math.max(0, row.capacity - row.booked)
     row.brew = new Map()
-    for (const r of plan.filter((x) => x.priority < PRIORITY.length)) {
+    for (const r of plan) {
       const take = Math.min(want.get(r.beer), room)
       row.brew.set(r.beer, take)
       room -= take
     }
-    const rest = plan.filter((r) => r.priority >= PRIORITY.length)
-    const restWant = rest.reduce((a, r) => a + want.get(r.beer), 0)
-    const f = restWant > room ? room / restWant : 1
-    for (const r of rest) row.brew.set(r.beer, want.get(r.beer) * f)
     for (const [b, w] of want) carry.set(b, w - row.brew.get(b))
     row.planned = sum(row.brew)
     row.early = Math.max(0, row.planned - row.needed) // brewed now for later, busier months (before catch-up)
@@ -350,7 +347,7 @@ export function levelBrewing({ plan: all, brews, capacityL = DEFAULT_CAPACITY_L,
     row.movedEarlier = i > 0 ? Math.max(0, row.needed - row.planned) : 0
   }
   // What couldn't be brewed in time is caught up in the first months with spare capacity,
-  // in priority order (stock dips under the goal until then).
+  // the beers that run short first first (stock dips under the goal until then).
   const late = new Map(carry)
   for (const row of months) {
     let room = Math.max(0, row.capacity - row.booked - row.planned)
@@ -543,7 +540,8 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
     taken.push({ tankId: slot.tank.id, from: d, to: slot.to })
     Object.assign(x, { bookOn: d, tank: slot.tank, ready: slot.ready, late, early: !late && daysBetween(d, x.brewBy) > 6 })
   }
-  const bh = list.filter((x) => x.brewhouse).sort((p, q) => p.priority - q.priority || p.neededFor.localeCompare(q.neededFor))
+  // The brew needed soonest gets first pick of brew days and FVs; the priority list breaks ties.
+  const bh = list.filter((x) => x.brewhouse).sort((p, q) => p.neededFor.localeCompare(q.neededFor) || p.priority - q.priority)
   for (const x of bh) {
     let placed = false
     if (!x.late) {
@@ -560,14 +558,14 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
     if (!placed) Object.assign(x, { bookOn: horizon, late: true, noRoom: true })
   }
 
-  // Late brews: a lower priority brew booked before it that could swap places, if that beer's
-  // stock stays above its goal until the later slot's beer would be ready.
+  // Late brews: a brew booked before it for a beer that runs short later could swap places, if
+  // that beer's stock stays above its goal until the later slot's beer would be ready.
   const booked = brews.filter((b) => b.status === 'booked' && b.start >= today)
   const fvByName = new Map(fvs.map((f) => [`FV ${f.name}`, f]))
   const swapped = new Set()
   for (const x of bh.filter((y) => y.late && !y.noRoom)) {
     const cand = booked
-      .filter((b) => !swapped.has(b) && b.start < x.bookOn && priorityOf(b.beer) > x.priority && (fvByName.get(b.tank)?.capacity ?? 0) >= x.size)
+      .filter((b) => !swapped.has(b) && b.start < x.bookOn && (belowMin.get(beerMatch(b.beer)) ?? '9999') > x.neededFor && (fvByName.get(b.tank)?.capacity ?? 0) >= x.size)
       .filter((b) => {
         const until = belowMin.get(beerMatch(b.beer))
         return !until || addDays(x.bookOn, profileOf(b.beer).leadDays) <= until
