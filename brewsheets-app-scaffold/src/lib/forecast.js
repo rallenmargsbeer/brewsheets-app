@@ -54,7 +54,9 @@ export function fvDaysFrom(templates) {
   }
 }
 
-const byUrgency = (a, b) => (a.brewBy ?? '9999').localeCompare(b.brewBy ?? '9999') || a.priority - b.priority || b.brewL - a.brewL || a.beer.localeCompare(b.beer)
+// Same brew-by date (e.g. everything waiting for the next free brew day): the beer that runs
+// short first goes first, then the priority list, then the bigger brew.
+const byUrgency = (a, b) => (a.brewBy ?? '9999').localeCompare(b.brewBy ?? '9999') || (a.belowMin ?? '9999').localeCompare(b.belowMin ?? '9999') || a.priority - b.priority || b.brewL - a.brewL || a.beer.localeCompare(b.beer)
 
 export const monthOf = (iso) => `${iso.slice(0, 7)}-01`
 export function addMonths(monthIso, n) {
@@ -575,5 +577,5 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
   }
 
   for (const x of list) if (!x.brewhouse) x.bookOn = x.brewBy <= start ? start : workdayOnOrBefore(x.brewBy)
-  return list.sort((p, q) => p.bookOn.localeCompare(q.bookOn) || p.priority - q.priority)
+  return list.sort((p, q) => p.bookOn.localeCompare(q.bookOn) || p.neededFor.localeCompare(q.neededFor) || p.priority - q.priority)
 }
