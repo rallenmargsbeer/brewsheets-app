@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import BeerDot from './BeerDot.jsx'
 import { listStock, stockByBeer } from '../lib/stock'
-import { loadForecast, forecastIndex, loadPlanning, brewPlan, levelBrewing, applyLevelling, brewsToBook, setBeerProfiles, profileOf, saveSetting, LOOKAHEAD_MONTHS, LEAD_DAYS, YIELD, PRIORITY, TURNS_PER_DAY } from '../lib/forecast'
+import { loadForecast, forecastIndex, loadPlanning, brewPlan, levelBrewing, applyLevelling, brewsToBook, setBeerProfiles, profileOf, saveSetting, dateToNum, LOOKAHEAD_MONTHS, LEAD_DAYS, YIELD, PRIORITY, TURNS_PER_DAY } from '../lib/forecast'
 import { loadSkuEfficiency } from '../lib/efficiency'
 import { beerMatch } from '../lib/incoming'
 import { useAuth } from '../auth'
@@ -316,7 +316,8 @@ export function CapacityTable({ plan, compact = false }) {
   )
 }
 
-// The two shared planning settings: weeks of stock to hold and the brewhouse's monthly limit.
+// The shared planning settings: weeks of stock to hold, the brewhouse's monthly limit and the
+// next free brew day (no new brews suggested before it).
 export function PlanSettings({ forecast, onSaved }) {
   const [editor, setEditor] = useState(false)
   const [vals, setVals] = useState({ coverWeeks: forecast.coverWeeks, capacityL: forecast.capacityL })
@@ -335,6 +336,12 @@ export function PlanSettings({ forecast, onSaved }) {
     <>
       <label>Hold {field('coverWeeks', '3.5rem')} weeks of stock</label>
       <label>Brewhouse limit {field('capacityL', '6.5rem')} L a month</label>
+      <label title="The plan won't suggest a new brew before this day (e.g. after the Christmas break). Brews already booked stay as they are.">
+        Next free brew day{' '}
+        {editor
+          ? <input type="date" value={forecast.firstBrew ?? ''} onChange={(e) => saveSetting('firstBrew', dateToNum(e.target.value) ?? 0).then(() => { setMsg(null); onSaved() }).catch((er) => setMsg(er.message))} />
+          : <strong>{forecast.firstBrew ? new Date(`${forecast.firstBrew}T00:00:00`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : 'today'}</strong>}
+      </label>
       {msg && <span style={{ color: '#b00020' }}>{msg}</span>}
     </>
   )
