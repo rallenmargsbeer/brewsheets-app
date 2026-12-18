@@ -86,6 +86,9 @@ Results land in `unl_dataset` (key → JSON):
 - **Label energy statement** (recipe page, "Energy information (label)"): same maths as FSANZ's alcohol
   energy calculator (`src/lib/energyLabel.js`: ABV × 0.791 ÷ SG, Schedule 11 factors, 3 dp steps, 3 sig figs).
   Inputs saved in `recipes.energy_label`.
+- **Brew plan** (`src/lib/forecast.js` brewPlan / brewsToBook): a dip under the stock goal that booked
+  packaging fixes before a new brew could be ready (lead time) is not a reason to brew. No new brew is
+  suggested before the "Next free brew day" setting (Forecast page; `brew_settings.next_brew_day`, e.g. 20270111).
 - Packaging cells on the Schedule work out their beer from the booking, then cell colour; double-click
   shows the brewed batch.
 
