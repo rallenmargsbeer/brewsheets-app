@@ -186,7 +186,7 @@ export function BrewsToBookTable({ list, months, weeks }) {
         </>
       )
     }
-    if (b.early) return <span className="plan-early">early: no FV or brewhouse slot nearer {shortDate(b.brewBy)}</span>
+    if (b.early) return <span className="plan-early">early: no FV or brewhouse slot in the 2 weeks before {shortDate(b.brewBy)}</span>
     return <span className="stock-muted">for stock from {shortDate(b.neededFor)}</span>
   }
   return (
@@ -215,7 +215,7 @@ export function BrewsToBookTable({ list, months, weeks }) {
         </tbody>
       </table>
       <p className="stock-muted" style={{ fontSize: '0.8rem', padding: '0 0.9rem' }}>
-        {rows.length} brew{rows.length === 1 ? '' : 's'}, {total.toLocaleString()} L through the brewhouse, on top of what's booked. Each brew is placed on the schedule as it stands: a weekday with brewhouse turns free (at most {TURNS_PER_DAY} a day, so a 10,000 L batch takes two days) and an FV big enough that's empty from brew day until its Filter day (from the cellar template). It goes on the latest such day before stock would drop under the goal, the beer that runs short first going first; when there's no room in time it takes the first free slot, with a suggested swap where a booked brew for a beer that runs short later can wait. Packaged litres use each beer's own overall efficiency from Unleashed (80% where there are fewer than 2 finished batches).
+        {rows.length} brew{rows.length === 1 ? '' : 's'}, {total.toLocaleString()} L through the brewhouse, on top of what's booked. Each brew is placed on the schedule as it stands: a weekday with brewhouse turns free (at most {TURNS_PER_DAY} a day, so a 10,000 L batch takes two days) and an FV big enough that's empty from brew day until its Filter day (from the cellar template). It goes on the earliest such day from 2 weeks before it's needed, so brew days are filled from the front and none is left empty, the beer that runs short first going first; when there's no room in time it takes the first free slot, with a suggested swap where a booked brew for a beer that runs short later can wait. Packaged litres use each beer's own overall efficiency from Unleashed (80% where there are fewer than 2 finished batches).
       </p>
     </div>
   )

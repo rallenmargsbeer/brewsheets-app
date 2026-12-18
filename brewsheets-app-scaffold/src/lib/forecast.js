@@ -459,6 +459,9 @@ export function batchSizeFor(beer, monthlyL) {
   return monthlyL >= 20000 ? 10000 : monthlyL >= 9000 ? 7500 : 5000
 }
 
+// How far ahead of its brew-by date a brew may be pulled to fill an earlier free brew day.
+export const PULL_FORWARD_DAYS = 14
+
 // Latest working day on or before a date (Friday for a weekend).
 function workdayOnOrBefore(iso) {
   let d = iso
@@ -552,14 +555,22 @@ export function brewsToBook({ stock, fc, brews, fvs = [], busy = [], turns = new
   const take = (x, d, slot, late) => {
     for (const p of slot.plan) used.set(p.date, (used.get(p.date) ?? 0) + p.turns)
     taken.push({ tankId: slot.tank.id, from: d, to: slot.to })
-    Object.assign(x, { bookOn: d, tank: slot.tank, ready: slot.ready, late, early: !late && daysBetween(d, x.brewBy) > 6 })
+    Object.assign(x, { bookOn: d, tank: slot.tank, ready: slot.ready, late, early: !late && daysBetween(d, x.brewBy) > PULL_FORWARD_DAYS })
   }
   // The brew needed soonest gets first pick of brew days and FVs; the priority list breaks ties.
   const bh = list.filter((x) => x.brewhouse).sort((p, q) => p.neededFor.localeCompare(q.neededFor) || p.priority - q.priority)
   for (const x of bh) {
     let placed = false
     if (!x.late) {
-      for (let d = x.brewBy; d >= start; d = addDays(d, -1)) {
+      // Fill the brewhouse from the front so no brew day is left empty: the earliest free day
+      // up to PULL_FORWARD_DAYS before the brew-by date. Failing that, any earlier free day
+      // (shown as early) before falling back to late.
+      const from = addDays(x.brewBy, -PULL_FORWARD_DAYS) < start ? start : addDays(x.brewBy, -PULL_FORWARD_DAYS)
+      for (let d = from; d <= x.brewBy; d = addDays(d, 1)) {
+        const slot = slotOn(x, d)
+        if (slot) { take(x, d, slot, false); placed = true; break }
+      }
+      for (let d = addDays(from, -1); !placed && d >= start; d = addDays(d, -1)) {
         const slot = slotOn(x, d)
         if (slot) { take(x, d, slot, false); placed = true; break }
       }
