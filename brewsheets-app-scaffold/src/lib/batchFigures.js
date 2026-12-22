@@ -152,3 +152,25 @@ export function batchIbuSrm(batch, ingredients) {
   const malts = turns.flatMap((r) => (r.brew_run_ingredients ?? []).filter((i) => i.section === 'grist').map((i) => ({ grams: qty(i), lovibond: colour.get(i.item_name) })))
   return { ibu, srm: moreySrm(malts, finalVol) }
 }
+
+// Litres in the batch a blend was taken from, just before it was taken: its FV (knockout) or BBT
+// (FV to BBT) volume plus its other dumps and blends at that stage before this one.
+export function litresBefore(src, row) {
+  const stage = row.from_stage ?? 'fv'
+  const earlier = volumeChanges(src).filter((r) => r.here === stage && r.id !== row.id &&
+    (String(r.change_date) < String(row.change_date) || (String(r.change_date) === String(row.change_date) && String(r.created_at) < String(row.created_at))))
+  const base = stage === 'bt' ? n(src.fv_to_bbt_l) : (koLitres(src) || n(src.target_volume_l))
+  return base ? base + netL(earlier) : null
+}
+
+// Share of a batch's brew (and of cellar additions made before the blend) that went with each
+// blend into another batch: litres taken ÷ litres in the tank then, of what the batch still had.
+export function blendOutShares(batch) {
+  let left = 1
+  return volumeChanges(batch).filter((r) => r.kind === 'blend_out').map((r) => {
+    const T = litresBefore(batch, r)
+    const share = T > 0 ? left * Math.min(1, Number(r.litres) / T) : 0
+    left -= share
+    return { ...r, tankL: T, share }
+  })
+}
