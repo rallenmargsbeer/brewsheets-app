@@ -23,7 +23,7 @@ async function load() {
   for (const r of [withBbt, sessions, boms]) if (r.error) throw r.error
   const ids = [...new Set([...withBbt.data.map((b) => b.id), ...sessions.data.map((s) => s.batch_id)])]
   const batches = ids.length
-    ? await supabase.from('batches').select('id, batch_number, beer_style, bbt_transfer_date, fv_to_bbt_l, daw_added_l, unl_bbt_done_at, tanks(name)').in('id', ids)
+    ? await supabase.from('batches').select('id, batch_number, beer_style, bbt_transfer_date, fv_to_bbt_l, daw_added_l, unl_bbt_done_at, tanks(name), vol_in:batch_volume_changes!batch_volume_changes_batch_id_fkey(*), vol_out:batch_volume_changes!batch_volume_changes_from_batch_id_fkey(*)').in('id', ids)
     : { data: [] }
   if (batches.error) throw batches.error
 

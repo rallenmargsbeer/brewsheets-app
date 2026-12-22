@@ -6,7 +6,7 @@
 // new beer's assembly takes its share and the parent's assembly keeps the rest.
 import { supabase } from '../supabaseClient'
 import { listBatches, upsertBatch, loadTankAdditionsFromRecipe, getBatch } from './api'
-import { actualOg, koLitres } from './batchFigures'
+import { actualOg, koLitres, volumeNet } from './batchFigures'
 
 const today = () => new Date().toLocaleDateString('en-CA')
 const toBarrelsKind = (dest) => dest.kind === 'barrels'
@@ -29,10 +29,11 @@ export async function getParent(parentId) {
   return data
 }
 
-// Litres in the tank now: knockout (or the target volume) less anything already split off.
+// Litres in the tank now: knockout (or the target volume), plus or minus dumps and blends, less
+// anything already split off.
 export function litresNow(batch, splits = []) {
   const start = koLitres(batch) || Number(batch.target_volume_l) || 0
-  return Math.max(0, start - splits.reduce((a, s) => a + (Number(s.split_l) || 0), 0))
+  return Math.max(0, start + volumeNet(batch, 'fv') - splits.reduce((a, s) => a + (Number(s.split_l) || 0), 0))
 }
 
 // Each split's share of the parent's brew: litres split off ÷ litres in the tank at the time,

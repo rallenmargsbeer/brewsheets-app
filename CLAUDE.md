@@ -78,6 +78,10 @@ Results land in `unl_dataset` (key → JSON):
   next batch number, linked by `parent_batch_id` / `split_l` / `split_date`. It copies the parent's OG,
   readings and cellar steps; outstanding additions are shared by volume. Ingredients used shares the
   brewhouse ingredients (and cellar additions before the split day) by volume (`split_l` / `split_from_l`): each FB assembly gets its own malt.
+- **Dump / blend in** (Cellar → tank → "Dump or blend in beer"): `batch_volume_changes` rows (kind
+  dump or blend_in, stage fv/bt, from another batch or packaged stock with its ABV). Tank litres
+  (`beerLitres`, `bbtLitres`, `litresNow`) and ABV (`abvCheck`, by volume) follow; a blend from another
+  batch shows on that batch as blended out. Ingredients used is unchanged.
 - **Barrels:** status `barrelled` (no tank); in from an FV or a BBT, back out to a BBT.
 - Today / cellar rules live in `src/lib/cellarSteps.js` (stable = a reading the same as or higher than
   the day before; Biofine the day after chill).
