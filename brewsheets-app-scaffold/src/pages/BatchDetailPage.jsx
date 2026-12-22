@@ -30,7 +30,8 @@ import {
   addBrewRunIngredient,
   deleteBrewRunIngredient,
 } from '../lib/api'
-import { batchFigures, actualOg, batchIbuSrm, abvCheck, bbtLitres } from '../lib/batchFigures'
+import { batchFigures, actualOg, batchIbuSrm, abvCheck, bbtLitres, volumeChanges, volumeNet } from '../lib/batchFigures'
+import { VolumeChangeList } from '../components/VolumeChanges.jsx'
 import { useAuth } from '../auth.jsx'
 import AbvFlag from '../components/AbvFlag.jsx'
 import BlendSheet from '../components/BlendSheet.jsx'
@@ -1478,7 +1479,13 @@ function BatchDetails({ batch, tanks, ingredients, remove, onChanged }) {
             return [turns > 1 ? 'KO pH, turns weighted by volume' : 'KO pH on Brew Day', range].filter(Boolean).join(' · ')
           })()} />
           <Fact label="Actual FG" value={fx(f.fg?.plato, 1, ' °P')} from={f.fg ? `Latest fermentation reading, ${fmtDate(f.fg.date)}` : 'Fermentation readings'} />
-          <Fact label="ABV" value={fx(abvCheck(batch).abv, 2, '%')} from={batch.daw_added_l > 0 && batch.fv_to_bbt_l > 0 ? `From actual OG and FG (${fx(abvCheck(batch).rawAbv, 2, '%')}), after ${Math.round(batch.daw_added_l).toLocaleString()} L DAW` : 'From actual OG and FG'} />
+          <Fact label="ABV" value={fx(abvCheck(batch).abv, 2, '%')} from={(() => {
+            const c = abvCheck(batch)
+            return [
+              c.blendedL ? `Actual OG and FG (${fx(c.ownAbv, 2, '%')}) blended by volume with ${Math.round(c.blendedL).toLocaleString()} L blended in` : 'From actual OG and FG',
+              batch.daw_added_l > 0 && batch.fv_to_bbt_l > 0 ? `after ${Math.round(batch.daw_added_l).toLocaleString()} L DAW` : null,
+            ].filter(Boolean).join(', ')
+          })()} />
           <Fact label="IBU (est.)" value={fx(est.ibu, 0)} from={target(batch.recipes?.target_ibu)} />
           <Fact label="SRM (est.)" value={fx(est.srm, 1)} from={target(batch.recipes?.target_srm)} />
           <Fact label="Target ABV" value={fx(f.targetAbv, 1, '%')} from={f.targetAbv != null ? `Recipe${f.targetOg != null ? `: OG ${f.targetOg} °P, FG ${f.targetFg ?? '?'} °P` : ''}` : 'Set on the recipe'} />
@@ -1500,11 +1507,17 @@ function BatchDetails({ batch, tanks, ingredients, remove, onChanged }) {
         <div className="bd-grid">
           <Fact label="Brewhouse yield" value={fx(f.yieldL, 0, ' L')} from={f.dilutionL ? `Knockout flowmeter + ${Math.round(f.dilutionL)} L dilution water` : 'Knockout flowmeter, all turns'} />
           <Fact label="FV to BBT" value={fx(batch.fv_to_bbt_l, 0, ' L')} from={batch.bbt_transfer_date ? `Cellar transfer, ${fmtDate(batch.bbt_transfer_date)}` : 'Cellar transfer'} />
-          <Fact label="In brite tank" value={fx(bbtLitres(batch), 0, ' L')} from={batch.daw_added_l > 0 ? `FV to BBT + ${Math.round(batch.daw_added_l).toLocaleString()} L DAW` : 'FV to BBT (no DAW added)'} />
+          <Fact label="In brite tank" value={fx(bbtLitres(batch), 0, ' L')} from={['FV to BBT', volumeNet(batch, 'bt') ? `${volumeNet(batch, 'bt') > 0 ? '+' : '-'} ${Math.abs(Math.round(volumeNet(batch, 'bt'))).toLocaleString()} L blended / dumped` : null, batch.daw_added_l > 0 ? `+ ${Math.round(batch.daw_added_l).toLocaleString()} L DAW` : '(no DAW added)'].filter(Boolean).join(' ')} />
           <Fact label="DAW added" value={batch.daw_added_l > 0 ? `${Math.round(batch.daw_added_l).toLocaleString()} L` : null} from={batch.daw_added_at ? `Confirmed on Packaging, ${fmtDate(batch.daw_added_at.slice(0, 10))}` : 'Confirmed on Packaging'} />
           <Fact label="Packaged" value={f.packedLitres ? `${f.packedLitres.toLocaleString()} L` : null} from={packedText || 'Packaging sessions'} />
           <Fact label="Package date" value={packDate} from="Packaging sessions" />
         </div>
+        {volumeChanges(batch).length > 0 && (
+          <div style={{ marginTop: '0.75rem' }}>
+            <strong>Dumps and blends</strong>
+            <VolumeChangeList batch={batch} />
+          </div>
+        )}
       </section>
 
       <PackagedTable sessions={sessions} />

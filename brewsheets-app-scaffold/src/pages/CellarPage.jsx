@@ -12,6 +12,7 @@ import AbvFlag from '../components/AbvFlag.jsx'
 import YeastBank, { HarvestForm } from '../components/YeastBank.jsx'
 import { abvCheck, actualFg, actualOg, dawLitres, dawAim, koLitres } from '../lib/batchFigures'
 import { BatchGravityChart } from '../components/FermentationSection.jsx'
+import VolumeChangeForm, { VolumeChangeList } from '../components/VolumeChanges.jsx'
 
 const today = () => new Date().toLocaleDateString('en-CA') // yyyy-mm-dd, local time
 
@@ -319,7 +320,7 @@ function SplitForm({ batch, fvs, bbts, onSaved }) {
   )
 }
 
-function TankPanel({ tank, batch, day, editor, emptyBbts, emptyFvs = [], ingredients, onClose, onChanged }) {
+function TankPanel({ tank, batch, day, editor, emptyBbts, emptyFvs = [], ingredients, cellarBatches = [], onClose, onChanged }) {
   const [msg, setMsg] = useState(null)
 
   function done(text) {
@@ -371,6 +372,14 @@ function TankPanel({ tank, batch, day, editor, emptyBbts, emptyFvs = [], ingredi
               <h4 style={{ margin: '0 0 0.5rem' }}>Add to tank</h4>
               <AddToTank batch={batch} ingredients={ingredients} />
             </div>
+
+            {['fermenting', 'chilling', 'conditioning'].includes(batch.status) && (
+              <div style={section}>
+                <h4 style={{ margin: '0 0 0.5rem' }}>Dump or blend in beer</h4>
+                <VolumeChangeList batch={batch} editable onChanged={onChanged} />
+                <VolumeChangeForm batch={batch} cellarBatches={cellarBatches} onSaved={done} />
+              </div>
+            )}
 
             {tank.tank_type !== 'BBT' && ['fermenting', 'chilling', 'conditioning'].includes(batch.status) && (
               <div style={section}>
@@ -557,6 +566,7 @@ export default function CellarPage() {
           editor={editor}
           emptyBbts={bbts.filter((t) => !batchIn(t))}
           emptyFvs={fvs.filter((t) => !batchIn(t))}
+          cellarBatches={batches}
           onClose={() => setOpenTankId(null)}
           onChanged={refresh}
         />

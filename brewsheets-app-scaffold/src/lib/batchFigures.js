@@ -46,18 +46,45 @@ export function abvCheck(batch) {
   const og = actualOg(batch)
   const fg = actualFg(batch)
   const target = n(batch.recipes?.target_abv) ?? n(batch.target_abv)
-  const rawAbv = batch.recipes?.is_rtd ? blendAbv(batch) : og != null && fg ? abvTracker(og, fg.plato) : null
+  const ownAbv = batch.recipes?.is_rtd ? blendAbv(batch) : og != null && fg ? abvTracker(og, fg.plato) : null
+  // Beer blended in from another batch or from kegs mixes its ABV in by volume.
+  const ins = volumeChanges(batch).filter((r) => r.kind === 'blend_in' && n(r.abv_pct) != null)
+  const totalL = beerLitres(batch)
+  const inL = ins.reduce((a, r) => a + n(r.litres), 0)
+  const rawAbv = ownAbv != null && ins.length && totalL > inL
+    ? (ownAbv * (totalL - inL) + ins.reduce((a, r) => a + n(r.litres) * n(r.abv_pct), 0)) / totalL
+    : ownAbv
   // Once DAW is confirmed in the BBT, the beer's ABV is diluted by it.
-  const beerL = n(batch.fv_to_bbt_l), dawL = n(batch.daw_added_l)
-  const abv = rawAbv != null && beerL > 0 && dawL > 0 ? (rawAbv * beerL) / (beerL + dawL) : rawAbv
-  if (abv == null || target == null) return { abv, rawAbv, dawL, target, ok: null }
+  const beerL = totalL, dawL = n(batch.daw_added_l)
+  const abv = rawAbv != null && beerL > 0 && dawL > 0 && batch.fv_to_bbt_l != null ? (rawAbv * beerL) / (beerL + dawL) : rawAbv
+  const blendedL = ins.length ? inL : 0
+  if (abv == null || target == null) return { abv, rawAbv, ownAbv, blendedL, dawL, target, ok: null }
   const diff = Math.round(abv * 100) / 100 - target
-  return { abv, rawAbv, dawL, target, diff, ok: withinExcise(abv, target) }
+  return { abv, rawAbv, ownAbv, blendedL, dawL, target, diff, ok: withinExcise(abv, target) }
+}
+
+// Dumps and blends (batch_volume_changes). vol_in: this batch's own rows (dumped, or beer blended
+// into it). vol_out: beer taken from this batch and blended into another, shown here as 'blend_out'.
+// stage 'fv' = before filtering (FV to BBT litres already allow for it), 'bt' = in the brite tank.
+export function volumeChanges(batch) {
+  const own = (batch?.vol_in ?? []).map((r) => ({ ...r, here: r.stage }))
+  const out = (batch?.vol_out ?? []).map((r) => ({ ...r, kind: 'blend_out', here: r.from_stage ?? 'fv' }))
+  return [...own, ...out].sort((a, b) => String(a.change_date).localeCompare(String(b.change_date)) || String(a.created_at).localeCompare(String(b.created_at)))
+}
+const netL = (rows) => rows.reduce((a, r) => a + (r.kind === 'blend_in' ? 1 : -1) * (Number(r.litres) || 0), 0)
+// Net litres from dumps and blends at a stage ('fv' or 'bt').
+export const volumeNet = (batch, stage) => netL(volumeChanges(batch).filter((r) => r.here === stage))
+// Beer in the batch now, before any DAW: in the BBT, FV to BBT plus brite tank changes; in the FV,
+// knockout (or the yield / target volume) plus FV changes.
+export function beerLitres(batch) {
+  if (batch?.fv_to_bbt_l != null) return Number(batch.fv_to_bbt_l) + volumeNet(batch, 'bt')
+  const start = koLitres(batch) || n(batch?.target_volume_l) || 0
+  return start ? Math.max(0, start + volumeNet(batch, 'fv')) : null
 }
 
 // DAW (de-aerated water) dilutes down to the top of the excise range: target + 0.2%.
 // Beer in the brite tank: what came over from the FV plus any DAW confirmed on Packaging.
-export const bbtLitres = (batch) => (batch?.fv_to_bbt_l == null ? null : Number(batch.fv_to_bbt_l) + (Number(batch.daw_added_l) || 0))
+export const bbtLitres = (batch) => (batch?.fv_to_bbt_l == null ? null : Number(batch.fv_to_bbt_l) + volumeNet(batch, 'bt') + (Number(batch.daw_added_l) || 0))
 
 export const dawAim = (target) => Number(target) + ABV_TOLERANCE
 export function dawLitres(beerL, abv, target) {
