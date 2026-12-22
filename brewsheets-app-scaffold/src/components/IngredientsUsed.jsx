@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { loadSplitInfo } from '../lib/splitBeer'
+import { getBatch } from '../lib/api'
+import { volumeChanges, litresBefore, blendOutShares } from '../lib/batchFigures'
 
 const SECTION_ORDER = ['grist', 'water', 'kettle', 'whirlpool', 'fermenter']
 
@@ -46,6 +48,22 @@ export default function IngredientsUsed({ batch, ingredients }) {
     setSplit(null)
     loadSplitInfo(batch).then(setSplit).catch(() => {})
   }, [batch.id, batch.parent_batch_id])
+  // Beer blended in from another batch brings its share of that batch's ingredients; beer
+  // blended out to another batch takes a share of this one's (Cellar: Dump or blend in beer).
+  const [blendsIn, setBlendsIn] = useState([])
+  const inRows = volumeChanges(batch).filter((r) => r.kind === 'blend_in')
+  const inKey = inRows.map((r) => r.id).join()
+  useEffect(() => {
+    setBlendsIn([])
+    const fromBatches = inRows.filter((r) => r.from_batch_id)
+    Promise.all(fromBatches.map(async (r) => {
+      const src = await getBatch(r.from_batch_id)
+      const T = litresBefore(src, r)
+      return { row: r, src, tankL: T, share: T > 0 ? Math.min(1, Number(r.litres) / T) : 0 }
+    })).then(setBlendsIn).catch(() => {})
+  }, [batch.id, inKey])
+  const fromStock = inRows.filter((r) => !r.from_batch_id && r.from_text)
+  const outs = blendOutShares(batch)
   const byName = new Map(ingredients.map((i) => [i.name, i]))
 
   const totals = new Map()
@@ -60,7 +78,9 @@ export default function IngredientsUsed({ batch, ingredients }) {
     totals.set(name, row)
   }
   // Share kept by the parent of something that went in on date d (brewhouse: before every split).
-  const kept = (d) => split?.role === 'parent' ? 1 - split.splits.filter((k) => !d || String(k.split_date) > String(d)).reduce((a, k) => a + k.share, 0) : 1
+  const splitKept = (d) => split?.role === 'parent' ? 1 - split.splits.filter((k) => !d || String(k.split_date) > String(d)).reduce((a, k) => a + k.share, 0) : 1
+  const blendKept = (d) => 1 - outs.filter((k) => !d || String(k.change_date) > String(d)).reduce((a, k) => a + k.share, 0)
+  const kept = (d) => splitKept(d) * blendKept(d)
   const brewOf = (b, f) => {
     // One line per ingredient, even if it went in at more than one stage (e.g. kettle and dry hop).
     for (const run of b.brew_runs ?? []) for (const it of run.brew_run_ingredients ?? []) add(it.item_name, it.section, it.planned_qty, it.actual_qty, f)
@@ -70,9 +90,13 @@ export default function IngredientsUsed({ batch, ingredients }) {
     brewOf(parent, me.share)
     for (const a of parent.tank_additions ?? []) if (a.added_on && String(a.added_on) < String(me.split_date)) add(a.item_name, 'fermenter', a.planned_qty, a.actual_qty, me.share)
   }
+  for (const { row, src, share } of blendsIn) {
+    brewOf(src, share)
+    for (const a of src.tank_additions ?? []) if (a.added_on && String(a.added_on) < String(row.change_date)) add(a.item_name, 'fermenter', a.planned_qty, a.actual_qty, share)
+  }
   brewOf(batch, kept(null))
   // Dry hops and other additions made in the cellar (only once actually added).
-  for (const a of batch.tank_additions ?? []) if (a.added_on) add(a.item_name, 'fermenter', a.planned_qty, a.actual_qty, split?.role === 'parent' ? kept(a.added_on) : 1)
+  for (const a of batch.tank_additions ?? []) if (a.added_on) add(a.item_name, 'fermenter', a.planned_qty, a.actual_qty, kept(a.added_on))
   const rows = [...totals.values()]
     .map((r) => {
       const ing = byName.get(r.name)
@@ -84,6 +108,7 @@ export default function IngredientsUsed({ batch, ingredients }) {
     // Plain numbers (no thousands separators) so they paste cleanly. A line whose unit can't be
     // worked out gets no quantity rather than a gram figure that could be read as Kg or EA.
     const lines = (rows.map((r) => [r.code ?? '', r.name, r.unleashed ? String(+r.unleashed.qty.toFixed(3)) : '', r.unleashed?.unit ?? `CHECK UNIT (${fmt(r.actual, 1)} g on the brew sheet)`].join('\t')))
+    for (const r of fromStock) lines.push(['', r.from_text, '', 'ADD PRODUCT (blended in)'].join('\t'))
     try {
       await navigator.clipboard.writeText(['Code\tIngredient\tQty\tUnit', ...lines].join('\n'))
       setCopied(true)
@@ -115,6 +140,25 @@ export default function IngredientsUsed({ batch, ingredients }) {
           <strong>Shared with split beers:</strong>{' '}
           {split.splits.map((k) => `#${k.batch_number} ${k.beer_style} took ${pct(k.share)} (${Number(k.split_l).toLocaleString()} L on ${k.split_date})`).join('; ')}.
           The amounts below are this beer's share only.
+        </p>
+      )}
+      {blendsIn.map(({ row, src, share, tankL }) => (
+        <p key={row.id}>
+          <strong>Blended in from #{src.batch_number} {src.beer_style}:</strong> {Number(row.litres).toLocaleString()} L{tankL ? ` of ${Math.round(tankL).toLocaleString()} L` : ''} on {row.change_date}.
+          Includes {pct(share)} of #{src.batch_number}'s brew ingredients and of its cellar additions made before that day.
+        </p>
+      ))}
+      {outs.length > 0 && (
+        <p>
+          <strong>Blended into other beers:</strong>{' '}
+          {outs.map((k) => `${Number(k.litres).toLocaleString()} L on ${k.change_date} took ${pct(k.share)}`).join('; ')}.
+          The amounts below are this beer's share only.
+        </p>
+      )}
+      {fromStock.length > 0 && (
+        <p>
+          <strong>Also blended in:</strong> {fromStock.map((r) => `${r.from_text} (${Number(r.litres).toLocaleString()} L on ${r.change_date})`).join('; ')}.
+          Add {fromStock.length === 1 ? 'it' : 'them'} to the assembly in Unleashed as a product used.
         </p>
       )}
       {rows.length === 0 ? (

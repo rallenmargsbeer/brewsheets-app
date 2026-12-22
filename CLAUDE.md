@@ -81,7 +81,9 @@ Results land in `unl_dataset` (key → JSON):
 - **Dump / blend in** (Cellar → tank → "Dump or blend in beer"): `batch_volume_changes` rows (kind
   dump or blend_in, stage fv/bt, from another batch or packaged stock with its ABV). Tank litres
   (`beerLitres`, `bbtLitres`, `litresNow`) and ABV (`abvCheck`, by volume) follow; a blend from another
-  batch shows on that batch as blended out. Ingredients used is unchanged.
+  batch shows on that batch as blended out. Ingredients used shares by volume like a split: a blend from
+  another batch brings litres ÷ that tank's litres then of its brew (and earlier cellar additions), the
+  source keeps the rest; packaged stock blended in is listed to add as a product (ADD PRODUCT line).
 - **Barrels:** status `barrelled` (no tank); in from an FV or a BBT, back out to a BBT.
 - Today / cellar rules live in `src/lib/cellarSteps.js` (stable = a reading the same as or higher than
   the day before; Biofine the day after chill).
